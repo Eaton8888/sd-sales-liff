@@ -251,9 +251,12 @@
     var visits = [
       V('V' + today.replace(/-/g, '') + '-0001', 'SD001', '王小明', today, today + ' 10:18:00', '王先生', '0912-345-678', 'FB廣告', 'Porsche Macan', 'A208', '150–200萬', 'A', '再約', today, '週末再來試乘，已留白色車款。'),
       V('V' + today.replace(/-/g, '') + '-0002', 'SD001', '王小明', today, today + ' 13:42:00', '林小姐', '0988-112-233', '現場', 'BMW 530i', 'B031', '200–250萬', 'B', '考慮中', '', '比較 520i 與 530i，明天再回電。'),
-      V('V' + today.replace(/-/g, '') + '-0003', 'SD002', '陳美玲', today, today + ' 11:05:00', '陳先生', '0920-555-666', 'IG廣告', 'Mercedes-Benz GLB', 'C117', '180–220萬', 'A', '下訂', '', '已收訂金，待調色。'),
+      V('V' + today.replace(/-/g, '') + '-0003', 'SD002', '陳美玲', today, today + ' 11:05:00', '陳先生', '0920-555-666', 'IG廣告', 'Mercedes-Benz GLB', 'C117', '180–220萬', 'A', '下訂', '', '已收訂金，待調色。\n交車時程需再跟進。'),
       V('V' + today.replace(/-/g, '') + '-0004', 'SD003', '黃志偉', today, today + ' 15:20:00', '劉太太', '0933-000-111', 'LINE', 'Tesla Model 3', 'T044', '120–150萬', 'C', '未成交', '', '預算不足，先加入追蹤。'),
-      V('V20261102-0008', 'SD001', '王小明', today <= '2026-11-02' ? today : '2026-11-02', '2026-11-02 16:00:00', '周先生', '0911-222-333', '介紹', 'Porsche Taycan', 'P009', '250萬以上', 'A', '成交', '', '已交車。')
+      V('V20261102-0008', 'SD001', '王小明', today <= '2026-11-02' ? today : '2026-11-02', '2026-11-02 16:00:00', '周先生', '0911-222-333', '介紹', 'Porsche Taycan', 'P009', '250萬以上', 'A', '成交', '', '已交車。'),
+      V('V' + today.replace(/-/g, '') + '-0006', 'SD002', '陳美玲', today, today + ' 16:10:00', '趙先生', '', '其他', 'Audi A4', '', '100–150萬', 'B', '考慮中', '', '【來源】車商論壇\n客人希望再比較顏色。'),
+      V('V' + today.replace(/-/g, '') + '-0007', 'SD002', '陳美玲', today, today + ' 16:40:00', '吳小姐', '', '其他', 'Mazda CX-5', '', '', 'C', '未成交', '', '【來源】親友轉介'),
+      V('V' + today.replace(/-/g, '') + '-0008', 'SD002', '陳美玲', today, today + ' 17:05:00', '範例無備註', '', '過路客', 'Honda CR-V', '', '', 'C', '未成交', '', '')
     ];
     /* 補一些本月與上月紀錄，讓月報有數字 */
     function fillMonth(ym, startN, staffId, name, resultCycle) {
@@ -290,21 +293,22 @@
       { month: month, staffId: 'SD003', staffName: '黃志偉', visitGoal: 16, orderGoal: 3, dealGoal: 1 },
       { month: prev, staffId: 'SD001', staffName: '王小明', visitGoal: 18, orderGoal: 3, dealGoal: 2 }
     ];
-    function B(id, staffId, name, date, created, seller, src, car, year, km, ask, offer, heat, flags, follow, next) {
+    function B(id, staffId, name, date, created, seller, src, car, year, km, ask, offer, heat, flags, follow, next, note) {
       return {
         kind: 'buy', buyId: id, createdAt: created, buyDate: date, staffId: staffId, staffName: name,
         sellerName: seller, sellerPhone: '', customerSource: src, carModel: car, carYear: year, mileage: km,
         askPrice: ask, offerPrice: offer, heat: heat,
         ordered: flags.indexOf('o') > -1, dealt: flags.indexOf('d') > -1, cancelled: flags.indexOf('x') > -1,
-        followStatus: follow || '', nextContactDate: next || '', note: '', updatedAt: created,
+        followStatus: follow || '', nextContactDate: next || '', note: note || '', updatedAt: created,
         spareKey: flags.indexOf('d') > -1 || flags.indexOf('o') > -1 ? '有' : '無'
       };
     }
     var tid = today.replace(/-/g, '');
     var buys = [
-      B('P' + tid + '-0001', 'SD001', '王小明', today, today + ' 11:20:00', '範例賣方甲', '8891', 'Lexus NX200', '2019', 4.5, 120, 105, 'A', 'o', '', ''),
-      B('P' + tid + '-0002', 'SD002', '陳美玲', today, today + ' 14:05:00', '範例賣方乙', '官方LINE', 'Toyota RAV4', '2020', 3.2, 85, 78, 'B', '', '考慮中', today),
-      B('P' + tid + '-0003', 'SD002', '陳美玲', today, today + ' 15:40:00', '範例賣方丙', '過路客', 'BMW 320i', '2018', 6.1, 95, 88, 'A', 'od', '', '')
+      B('P' + tid + '-0001', 'SD001', '王小明', today, today + ' 11:20:00', '範例賣方甲', '8891', 'Lexus NX200', '2019', 4.5, 120, 105, 'A', 'o', '', '', '車況正常，想賣是因為換車。'),
+      B('P' + tid + '-0002', 'SD002', '陳美玲', today, today + ' 14:05:00', '範例賣方乙', '其他', 'Toyota RAV4', '2020', 3.2, 85, 78, 'B', '', '考慮中', today, '【來源】車友社團\n里程已確認，希望本週看車。'),
+      B('P' + tid + '-0003', 'SD002', '陳美玲', today, today + ' 15:40:00', '範例賣方丙', '過路客', 'BMW 320i', '2018', 6.1, 95, 88, 'A', 'od', '', '', ''),
+      B('P' + tid + '-0004', 'SD002', '陳美玲', today, today + ' 16:20:00', '範例賣方丁', '其他', 'Honda Fit', '2017', 8.0, 40, 35, 'C', '', '未成交', '', '【來源】只填來源')
     ];
     goals.forEach(function (g) { g.buyVisitGoal = 8; g.buyOrderGoal = 3; g.buyDealGoal = 2; });
     return { staff: staff, options: options, visits: visits, buys: buys, notes: notes, goals: goals, seq: 4 };
@@ -1146,6 +1150,15 @@
     }
     return src;
   }
+  /** 看車／收車卡片備註：去掉「其他」來源內部品，沒有內容就不顯示 */
+  function visitNoteBlock(rec) {
+    var note = splitSourceNote(rec && rec.note).note.trim();
+    if (!note) return null;
+    return el('div', { class: 'visit-note' },
+      el('div', { class: 'visit-note-lab', text: '備註' }),
+      el('div', { class: 'visit-note-text', text: note })
+    );
+  }
   /** 舊選項對應到新選項（編輯舊紀錄、統計合併用） */
   function mapLegacySource(src) {
     src = String(src || '').trim();
@@ -1790,6 +1803,7 @@
     splitSourceNote: splitSourceNote,
     joinSourceNote: joinSourceNote,
     sourceDisplay: sourceDisplay,
+    visitNoteBlock: visitNoteBlock,
     mapLegacySource: mapLegacySource,
     mergeSourceCounts: mergeSourceCounts,
     heatLabel: heatLabel,

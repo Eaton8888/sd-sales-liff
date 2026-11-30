@@ -60,7 +60,8 @@
         b.heat ? badge('heat', b.heat) : null,
         SD.flagList(b).map(function (r) { return badge('result', r); }),
         f.followStatus ? badge('result', f.followStatus) : null
-      )
+      ),
+      SD.visitNoteBlock(b)
     );
   }
   SD.buyCard = buyCard;

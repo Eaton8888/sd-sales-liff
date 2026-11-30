@@ -21,7 +21,8 @@
         v.heat ? badge('heat', v.heat) : null,
         SD.flagList(v).map(function (r) { return badge('result', r); }),
         SD.flagsOf(v).followStatus ? badge('result', SD.flagsOf(v).followStatus) : null
-      )
+      ),
+      SD.visitNoteBlock(v)
     );
   }
 

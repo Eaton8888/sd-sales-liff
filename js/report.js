@@ -28,7 +28,8 @@
       el('div', { class: 'visit-meta', text: [v.carModel, v.carPlate, v.carPrice !== '' && v.carPrice != null ? v.carPrice + '萬' : '', SD.spareKeyText(v), v.budgetRange].filter(Boolean).join(' ｜ ') }),
       v.staffName && onEdit === false ? el('div', { class: 'visit-meta', text: v.staffName + '　' + v.staffId }) : null,
       v.nextContactDate ? el('div', { class: 'visit-meta', text: '下次聯絡：' + v.nextContactDate }) : null,
-      tags
+      tags,
+      SD.visitNoteBlock(v)
     );
   }
 
