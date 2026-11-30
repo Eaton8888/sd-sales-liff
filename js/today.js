@@ -312,6 +312,123 @@
         renderKeepFocus();
       }
 
+      var sendingCard = false;
+
+      function scopeLabel() {
+        if (isMgr && scope === 'store' && !filterId) return '全店總覽（' + (me.name || me.staffId) + '）';
+        if (isMgr && filterId) {
+          var found = staffOptions.filter(function (s) { return s.staffId === filterId; })[0];
+          if (found && found.name) return found.name;
+          if (filterId === me.staffId) return me.name || me.staffId;
+          return filterId;
+        }
+        return me.name || me.staffId;
+      }
+
+      function journalList() {
+        if (summary && Array.isArray(summary.dailyNotes)) {
+          return summary.dailyNotes.filter(function (n) { return n && String(n.note || '').trim(); });
+        }
+        var meta = summary && summary.dailyNoteMeta;
+        if (meta && String(meta.note || '').trim()) return [meta];
+        if (summary && String(summary.dailyNote || '').trim()) {
+          return [{
+            note: summary.dailyNote,
+            staffId: me.staffId,
+            staffName: me.name,
+            managerReply: (meta && meta.managerReply) || ''
+          }];
+        }
+        return [];
+      }
+
+      function sharePayload() {
+        var visitsList = visits || [];
+        var buys = (kind === 'buy' ? (buyData && buyData.records) : (buyInbox && buyInbox.records)) || [];
+        var buySum = kind === 'buy' ? buyData : buyInbox;
+        var journals = journalList();
+        var visitCount = summary && summary.visitCount != null ? summary.visitCount : visitsList.length;
+        var dealCount = countsOf(summary || {}).deal;
+        var buyCount = buySum && buySum.appraisalCount != null ? buySum.appraisalCount : buys.length;
+        return {
+          date: viewDate,
+          scope: isMgr && scope === 'store' && !filterId ? 'store' : 'self',
+          scopeLabel: scopeLabel(),
+          visitCount: visitCount,
+          dealCount: dealCount,
+          buyCount: buyCount,
+          noteCount: visitsList.filter(hasRemark).length + buys.filter(hasRemark).length,
+          journalCount: journals.length,
+          pendingNotes: journals.filter(pendingJournal).length,
+          pendingRemarks: visitsList.filter(pendingRemark).length + buys.filter(pendingRemark).length
+        };
+      }
+
+      function sendCardButton() {
+        return el('button', {
+          class: 'btn btn-primary btn-block btn-send-card',
+          type: 'button',
+          id: 'send-today-card',
+          onclick: sendTodayCard
+        },
+          SD.svg(SD.ICO.send, 'ico'),
+          el('span', { text: '傳送今日總結卡片至聊天室' })
+        );
+      }
+
+      async function ensureShareData() {
+        var payload = { date: viewDate };
+        if (isMgr && scope === 'self') payload.staffId = filterId || me.staffId;
+        if (isMgr && scope === 'store' && filterId) payload.staffId = filterId;
+        var listPayload = { date: viewDate };
+        if (payload.staffId) listPayload.staffId = payload.staffId;
+        var needSummary = !summary;
+        var needBuy = !(kind === 'buy' ? buyData : buyInbox);
+        if (!needSummary && !needBuy) return;
+        try {
+          var calls = [];
+          if (needSummary) {
+            calls.push(Object.assign({ action: 'todaySummary' }, payload));
+            calls.push(Object.assign({ action: 'listToday' }, listPayload));
+          }
+          if (needBuy) calls.push(Object.assign({ action: 'buyToday' }, payload));
+          var r = await ctx.batch(calls);
+          var i = 0;
+          if (needSummary) {
+            if (r[i] && !(r[i] instanceof Error)) {
+              summary = r[i];
+              if (r[i + 1] && !(r[i + 1] instanceof Error)) visits = r[i + 1].visits || [];
+            }
+            i += 2;
+          }
+          if (needBuy && r[i] && !(r[i] instanceof Error)) {
+            if (kind === 'buy') buyData = r[i];
+            else buyInbox = r[i];
+          }
+        } catch (err) {
+          console.warn('[SD] 補抓今日總結資料失敗', err);
+        }
+      }
+
+      async function sendTodayCard() {
+        if (sendingCard) return;
+        sendingCard = true;
+        var btn = document.getElementById('send-today-card');
+        if (btn) btn.disabled = true;
+        try {
+          await ensureShareData();
+          var flex = SD.todaySummaryShareFlex(sharePayload());
+          await SD.sendFlexToChat(flex, { successToast: '已傳送今日總結卡片到聊天室' });
+        } catch (err) {
+          console.warn('[SD] 傳送今日總結卡片失敗', err);
+          ctx.toast('卡片未能送出，請稍後再試');
+        } finally {
+          sendingCard = false;
+          var again = document.getElementById('send-today-card');
+          if (again) again.disabled = false;
+        }
+      }
+
       function statsKids(kindName, data, cnt) {
         if (filterMode) return [];
         if (kindName === 'buy') {
@@ -365,6 +482,7 @@
         var kids = headExtra.slice();
         var bar = inboxBar();
         if (bar) kids.push(bar);
+        if (buyData) kids.push(sendCardButton());
         if (buyUpdating) {
           kids.push(SD.updatingCard());
         } else if (!buyData) {
@@ -434,6 +552,7 @@
         var kids = headExtra.concat(loading ? [SD.loadingNote('更新中…')] : []);
         var bar = inboxBar();
         if (bar) kids.push(bar);
+        kids.push(sendCardButton());
         kids = kids.concat(statsKids('visit', summary, cnt));
 
         var fu = (summary.followUps || []).filter(function (v) { return cardPassesFilter(filterMode, v, 'visit'); });

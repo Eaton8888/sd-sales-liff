@@ -115,7 +115,8 @@
     check: '<svg viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="28" cy="28" r="20"/><path d="M18 29l7 7 14-16"/></svg>',
     chevL: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 5l-7 7 7 7"/></svg>',
     chevR: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 5l7 7-7 7"/></svg>',
-    key: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="17" cy="24" r="7"/><path d="M24 24h16M34 24v6M40 24v5"/></svg>'
+    key: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="17" cy="24" r="7"/><path d="M24 24h16M34 24v6M40 24v5"/></svg>',
+    send: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 24L42 8L26 40l-3-14L8 24z"/><path d="M23 26L42 8"/></svg>'
   };
 
   /* ---------- Toast / header ---------- */
@@ -2137,6 +2138,104 @@
     return postChatRecord(packMessages(buyFlexMessage(rec, isUpdate), buyPlainText(rec, isUpdate)));
   }
 
+  /** 今日總結頁「傳送到聊天室」用的黑紅總覽卡 */
+  function todaySummaryShareFlex(data) {
+    data = data || {};
+    var date = data.date || todayStr();
+    var rows = [
+      flexRow('日期', date),
+      flexRow('檢視範圍', data.scopeLabel),
+      flexRow('今日看車', String(data.visitCount || 0) + ' 筆（成交 ' + (data.dealCount || 0) + '）'),
+      flexRow('今日收車', String(data.buyCount || 0) + ' 筆'),
+      flexRow('客戶備註', String(data.noteCount || 0) + ' 筆'),
+      flexRow('工作日誌', String(data.journalCount || 0) + ' 筆')
+    ].filter(Boolean);
+    if ((data.pendingNotes || 0) + (data.pendingRemarks || 0) > 0) {
+      rows.push({
+        type: 'text',
+        text: '待回覆：日誌' + (data.pendingNotes || 0) + '筆/備註' + (data.pendingRemarks || 0) + '筆',
+        size: 'sm',
+        weight: 'bold',
+        color: '#FF5A66',
+        wrap: true,
+        margin: 'md'
+      });
+    }
+    var q = data.scope === 'store' ? 'scope=store' : '';
+    var uri = typeof todayLiffUrl === 'function' ? todayLiffUrl(q) : (LIFF_TODAY_URL + (q ? '?' + q : ''));
+    return {
+      type: 'flex',
+      altText: clipText('今日總結 ' + date + '：看車 ' + (data.visitCount || 0) + ' 筆', 400),
+      contents: flexNotifyBubble('📋 今日總結', rows, '點開查看明細／回覆', uri, '#D7192A')
+    };
+  }
+
+  /**
+   * 主動把一張 Flex 卡送到目前聊天室（今日總結按鈕用）。
+   * 優先 liff.sendMessages；沒有權限或不在聊天室時改 shareTargetPicker。
+   * 不關視窗、不拋錯，用 toast 說明結果。
+   */
+  async function sendFlexToChat(flexMsg, opts) {
+    opts = opts || {};
+    var okToast = opts.successToast || '已傳到聊天室';
+    try {
+      if (!flexMsg) return { skipped: 'empty' };
+      if (MOCK) {
+        console.info('[SD] mock：sendFlexToChat 原本會送出：');
+        console.info(JSON.stringify(flexMsg, null, 2));
+        global.__sdLastSent = [flexMsg];
+        toast(okToast);
+        return { sent: 'mock' };
+      }
+      try { await liffReady; } catch (e) {}
+      var liffObj = global.liff;
+      if (liffObj && typeof liffObj.isInClient === 'function' && liffObj.isInClient() && typeof liffObj.sendMessages === 'function') {
+        var ctx = typeof liffObj.getContext === 'function' ? (liffObj.getContext() || {}) : {};
+        var typ = ctx.type || '';
+        if (CHAT_CTX_OK[typ]) {
+          var granted = await hasChatWritePermission();
+          if (granted) {
+            try {
+              await liffObj.sendMessages([flexMsg]);
+              toast(okToast);
+              return { sent: 'chat' };
+            } catch (err) {
+              console.warn('[SD] sendMessages 失敗，改試分享選擇器', err);
+            }
+          } else {
+            console.warn('[SD] 未授權 chat_message.write，改試分享選擇器');
+          }
+        }
+      }
+      var canPick = false;
+      try {
+        canPick = !!(liffObj && typeof liffObj.isApiAvailable === 'function' && liffObj.isApiAvailable('shareTargetPicker'));
+      } catch (e) {}
+      if (canPick) {
+        try {
+          var res = await liffObj.shareTargetPicker([flexMsg], { isMultiple: true });
+          if (res) { toast(okToast); return { sent: 'picker' }; }
+          toast('已取消傳送');
+          return { skipped: 'cancel' };
+        } catch (err) {
+          console.warn('[SD] shareTargetPicker 失敗', err);
+          toast('卡片未能送出（' + String((err && (err.code || err.message)) || '').slice(0, 40) + '）');
+          return { skipped: 'picker_error' };
+        }
+      }
+      if (!liffObj || (typeof liffObj.isInClient === 'function' && !liffObj.isInClient())) {
+        toast('請在 LINE 內開啟，才能傳到聊天室');
+        return { skipped: 'not_in_client' };
+      }
+      toast('無法傳到聊天室：請從官方帳號選單開啟今日總結');
+      return { skipped: 'unavailable' };
+    } catch (err) {
+      console.warn('[SD] sendFlexToChat 發生錯誤', err);
+      try { toast('卡片未能送出，請稍後再試'); } catch (e) {}
+      return { skipped: 'error' };
+    }
+  }
+
   async function postDailyNoteToChat(rec) {
     var pack = packMessages(noteFlexMessage(rec), notePlainText(rec));
     return postChatRecord(pack);
@@ -2171,6 +2270,8 @@
     postVisitToChat: postVisitToChat,
     postDailyNoteToChat: postDailyNoteToChat,
     todayOverviewFlex: todayOverviewFlex,
+    todaySummaryShareFlex: todaySummaryShareFlex,
+    sendFlexToChat: sendFlexToChat,
     shareFlex: shareFlex,
     stockLiffUrl: stockLiffUrl,
     HEAT_INFO: HEAT_INFO,
