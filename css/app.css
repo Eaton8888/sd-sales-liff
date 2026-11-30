@@ -218,23 +218,6 @@ img, svg { display: block; }
 .btn-block { width: 100%; }
 .btn-row { display: flex; gap: 10px; }
 .btn-row .btn { flex: 1; }
-.btn-send-card {
-  margin: 4px 0 16px;
-  min-height: 48px;
-  font-size: 15px;
-  font-weight: 700;
-}
-.btn-send-card .ico {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  color: inherit;
-}
-.btn-send-card .ico svg {
-  width: 22px;
-  height: 22px;
-  display: block;
-}
 
 /* ===== Form ===== */
 .card {
