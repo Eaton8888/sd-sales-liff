@@ -68,7 +68,10 @@
       '.chips-scroll{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px;scrollbar-width:none}',
       '.chips-scroll::-webkit-scrollbar{display:none}',
       '.chips-scroll .chip{flex:none}',
-      '.stock-count{font-size:13px;color:var(--muted);margin:4px 0 10px}'
+      '.stock-count{font-size:13px;color:var(--muted);margin:4px 0 10px}',
+      '.pick-q{margin:0 0 10px}',
+      '.pick-empty{margin-top:10px;padding:10px 12px;border-radius:10px;border:1px dashed var(--border);color:var(--muted);font-size:13px;line-height:1.6}',
+      '.pick-empty .btn{margin-top:8px;width:100%}'
     ].join('');
     document.head.appendChild(st);
   })();
@@ -175,7 +178,7 @@
     var st = {
       cars: null, error: '', loading: false, updatedAt: '',
       brand: '', band: '', q: '', mode: 'browse', agingDays: 90,
-      pickBrand: ''
+      pickBrand: '', pickQ: ''
     };
     var changed = opts && opts.onChange ? opts.onChange : function () {};
     var loadP = null;
@@ -201,20 +204,27 @@
       return loadP;
     }
 
+    function matchQuery(c, q) {
+      q = String(q || '').trim().toLowerCase();
+      if (!q) return true;
+      var hay = [c.brand, c.model, c.color, c.interior, c.plate, c.year].join(' ').toLowerCase();
+      var hay2 = hay.replace(/-/g, '');
+      var parts = q.split(/\s+/);
+      for (var i = 0; i < parts.length; i++) {
+        var part = parts[i];
+        if (hay.indexOf(part) < 0 && hay2.indexOf(part.replace(/-/g, '')) < 0) return false;
+      }
+      return true;
+    }
     function filtered() {
       var cars = st.cars || [];
       var band = PRICE_BANDS.filter(function (b) { return b.k === st.band; })[0];
-      var q = st.q.trim().toLowerCase();
       return cars.filter(function (c) {
         if (st.brand && c.brand !== st.brand) return false;
         if (band && band.k) {
           if (c.price == null || c.price < band.min || c.price >= band.max) return false;
         }
-        if (q) {
-          var hay = [c.brand, c.model, c.color, c.interior, c.plate, c.year].join(' ').toLowerCase();
-          var parts = q.split(/\s+/);
-          for (var i = 0; i < parts.length; i++) if (hay.indexOf(parts[i]) < 0 && hay.replace(/-/g, '').indexOf(parts[i].replace(/-/g, '')) < 0) return false;
-        }
+        if (!matchQuery(c, st.q)) return false;
         return true;
       }).sort(function (a, b) { return (a.brand || '').localeCompare(b.brand || '') || (b.price || 0) - (a.price || 0); });
     }
@@ -351,29 +361,69 @@
       }
       var brands = sortBrands(cars);
       var kids = [];
+      var pickQ = String(st.pickQ || '');
+      var qTrim = pickQ.trim();
       if (st.error && !cars.length) kids.push(el('div', { class: 'hint', text: '庫存暫時讀不到，請手動輸入。' }));
       else if (!st.cars) kids.push(SD.loadingNote('讀取庫存中…'));
+      if (st.cars) {
+        kids.push(el('div', { class: 'pick-q' },
+          el('input', {
+            class: 'input', id: 'car-pick-q', type: 'search',
+            placeholder: '搜尋廠牌、車型、顏色或車牌，例如 Macan、白',
+            value: pickQ, 'aria-label': '搜尋在庫車',
+            oninput: function (e) {
+              var inp = e.target;
+              st.pickQ = inp.value;
+              if (String(st.pickQ).trim()) st.pickBrand = '';
+              clearTimeout(inp._t);
+              inp._t = setTimeout(function () {
+                if (handlers.manual && String(st.pickQ).trim()) handlers.onManual(false);
+                else changed();
+              }, 120);
+            }
+          })
+        ));
+      }
       kids.push(el('div', { class: 'chips', role: 'group' },
         brands.map(function (b) {
-          return el('button', { class: 'chip' + (st.pickBrand === b.brand && !handlers.manual ? ' is-on' : ''), type: 'button',
-            onclick: function () { st.pickBrand = st.pickBrand === b.brand ? '' : b.brand; handlers.onManual(false); } },
+          return el('button', { class: 'chip' + (st.pickBrand === b.brand && !handlers.manual && !qTrim ? ' is-on' : ''), type: 'button',
+            onclick: function () { st.pickQ = ''; st.pickBrand = st.pickBrand === b.brand ? '' : b.brand; handlers.onManual(false); } },
             b.brand, el('span', { class: 'chip-n', text: String(b.n) }));
         }).concat([
-          el('button', { class: 'chip' + (handlers.manual ? ' is-on' : ''), type: 'button', text: '其他 / 手動輸入', onclick: function () { st.pickBrand = ''; handlers.onManual(true); } })
+          el('button', { class: 'chip' + (handlers.manual ? ' is-on' : ''), type: 'button', text: '其他 / 手動輸入', onclick: function () { st.pickBrand = ''; st.pickQ = ''; handlers.onManual(true); } })
         ])
       ));
-      if (st.pickBrand && !handlers.manual) {
+      function pickItem(car) {
+        return el('button', { class: 'pick-car', type: 'button', onclick: function () { st.pickBrand = ''; st.pickQ = ''; handlers.onPick(car); } },
+          el('div', {},
+            el('div', { class: 'pm', text: car.model + ' ' + yearOf(car) + ' ' + (car.color || '') }),
+            el('div', { class: 'ps', text: [car.brand, car.plate, mileageText(car)].filter(Boolean).join(' ｜ ') })
+          ),
+          el('div', { class: 'pp', text: fmtPrice(car.price) + ' 萬' })
+        );
+      }
+      if (qTrim && !handlers.manual) {
+        var found = cars.filter(function (c) { return matchQuery(c, qTrim); })
+          .sort(function (a, b) { return (a.brand || '').localeCompare(b.brand || '') || (a.model || '').localeCompare(b.model || '') || (b.price || 0) - (a.price || 0); });
+        if (!found.length) {
+          kids.push(el('div', { class: 'pick-empty' },
+            '找不到符合「' + qTrim + '」的在庫車。',
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '改為手動輸入「' + qTrim + '」', onclick: function () {
+              var seed = qTrim; st.pickQ = ''; st.pickBrand = ''; handlers.onManual(true, seed);
+            } })
+          ));
+        } else {
+          var cap = 12;
+          var more = found.length - cap;
+          var shown = found.slice(0, cap);
+          kids.push(el('div', { class: 'stock-count', text: '找到 ' + found.length + ' 台' + (more > 0 ? '（先顯示前 ' + cap + ' 台）' : '') }));
+          kids.push(el('div', { class: 'pick-list' }, shown.map(pickItem)));
+          if (more > 0) kids.push(el('div', { class: 'hint', text: '還有 ' + more + ' 台，請再輸入更完整的關鍵字。' }));
+        }
+      } else if (st.pickBrand && !handlers.manual) {
         var list = cars.filter(function (c) { return c.brand === st.pickBrand; })
           .sort(function (a, b) { return (a.model || '').localeCompare(b.model || '') || (b.price || 0) - (a.price || 0); });
-        kids.push(el('div', { class: 'pick-list' }, list.map(function (car) {
-          return el('button', { class: 'pick-car', type: 'button', onclick: function () { st.pickBrand = ''; handlers.onPick(car); } },
-            el('div', {},
-              el('div', { class: 'pm', text: car.model + ' ' + yearOf(car) + ' ' + (car.color || '') }),
-              el('div', { class: 'ps', text: [car.plate, mileageText(car)].filter(Boolean).join(' ｜ ') })
-            ),
-            el('div', { class: 'pp', text: fmtPrice(car.price) + ' 萬' })
-          );
-        })));
+        kids.push(el('div', { class: 'pick-list' }, list.map(pickItem)));
       }
       return el('div', {}, kids);
     }

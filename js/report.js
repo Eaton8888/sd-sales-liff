@@ -392,12 +392,21 @@
         var showInput = !form.carPlate && (manualCar || noInventory);
         return el('div', { class: 'field' },
           el('div', { class: 'label', text: '看車車款' }, el('span', { class: 'req', text: ' *' }),
-            el('span', { class: 'hint', style: { marginLeft: '8px', fontWeight: '400' }, text: form.carPlate || noInventory ? '' : '先點廠牌，再點車' })),
+            el('span', { class: 'hint', style: { marginLeft: '8px', fontWeight: '400' }, text: form.carPlate || noInventory ? '' : '可搜尋，或先點廠牌再點車' })),
           stock.pickerNodes(form, {
             manual: manualCar,
             onPick: function (car) { pickCar(car); render(); },
-            onClear: function () { form.carModel = ''; form.carPlate = ''; form.carPrice = ''; manualCar = false; render(); },
-            onManual: function (on) { manualCar = on; if (on) { form.carPlate = ''; form.carPrice = ''; } render(); if (on) { var n = document.getElementById('carModel'); if (n) n.focus(); } }
+            onClear: function () { form.carModel = ''; form.carPlate = ''; form.carPrice = ''; manualCar = false; if (stock.state) { stock.state.pickQ = ''; stock.state.pickBrand = ''; } render(); },
+            onManual: function (on, seed) {
+              manualCar = on;
+              if (on) {
+                form.carPlate = '';
+                form.carPrice = '';
+                if (seed) form.carModel = seed;
+              }
+              render();
+              if (on) { var n = document.getElementById('carModel'); if (n) n.focus(); }
+            }
           }),
           showInput ? el('input', { class: 'input', id: 'carModel', maxlength: '80', style: { marginTop: '10px' }, placeholder: '例如 Porsche Macan 2020 白', value: form.carModel, oninput: function (e) { form.carModel = e.target.value; } }) : null
         );

@@ -1150,9 +1150,18 @@
     }
     return src;
   }
+  /** 去掉「其他」來源內部品後的乾淨備註；沒有內容則為空字串 */
+  function cleanNote(rec) {
+    return splitSourceNote(rec && rec.note).note.trim();
+  }
+  function clipNote(s, n) {
+    s = String(s == null ? '' : s).replace(/[ \t]+\n/g, '\n').trim();
+    if (s.length <= n) return s;
+    return s.slice(0, Math.max(0, n - 1)) + '…';
+  }
   /** 看車／收車卡片備註：去掉「其他」來源內部品，沒有內容就不顯示 */
   function visitNoteBlock(rec) {
-    var note = splitSourceNote(rec && rec.note).note.trim();
+    var note = cleanNote(rec);
     if (!note) return null;
     return el('div', { class: 'visit-note' },
       el('div', { class: 'visit-note-lab', text: '備註' }),
@@ -1372,6 +1381,8 @@
     rows.forEach(function (r) {
       if (r[1] && String(r[1]).trim()) lines.push(r[0] + '：' + String(r[1]).trim());
     });
+    var note = clipNote(cleanNote(rec), 200);
+    if (note) lines.push('備註：' + note);
     if (rec.visitId) lines.push('紀錄編號：' + rec.visitId);
     return clipRaw(lines.join('\n'), 5000);
   }
@@ -1388,7 +1399,8 @@
       flexRow('客戶熱度', rec.heat ? heatLabel(rec.heat) : ''),
       flexRow('結果', flagList(rec).join('、')),
       flexRow('追蹤狀態', flagsOf(rec).followStatus),
-      flexRow('下次聯絡日', rec.nextContactDate)
+      flexRow('下次聯絡日', rec.nextContactDate),
+      flexRow('備註', clipNote(cleanNote(rec), 200))
     ].filter(Boolean);
     if (!rows.length) {
       rows.push({
@@ -1640,16 +1652,20 @@
   function overviewRow(v, isNew) {
     var heat = String(v.heat || '').trim();
     var time = String(v.createdAt || '').slice(11, 16) || '—';
+    var mid = [
+      { type: 'text', text: clipText(v.customerName || '（未填稱呼）', 14) + (isNew ? '　NEW' : ''), size: 'sm', color: '#FFFFFF', weight: 'bold', wrap: false },
+      { type: 'text', text: clipText(v.carModel || '—', 22), size: 'xxs', color: '#AAAAAA', wrap: false }
+    ];
+    if (cleanNote(v)) {
+      mid.push({ type: 'text', text: '📝 有備註', size: 'xxs', color: '#F5C15A', weight: 'bold', margin: 'xs' });
+    }
     return {
       type: 'box', layout: 'horizontal', spacing: 'sm', margin: 'md',
       contents: [
         { type: 'text', text: time, size: 'xs', color: isNew ? '#FF5A66' : '#888888', flex: 2, gravity: 'top' },
         {
           type: 'box', layout: 'vertical', flex: 6,
-          contents: [
-            { type: 'text', text: clipText(v.customerName || '（未填稱呼）', 14) + (isNew ? '　NEW' : ''), size: 'sm', color: '#FFFFFF', weight: 'bold', wrap: false },
-            { type: 'text', text: clipText(v.carModel || '—', 22), size: 'xxs', color: '#AAAAAA', wrap: false }
-          ]
+          contents: mid
         },
         {
           type: 'box', layout: 'vertical', flex: 3,
@@ -1737,7 +1753,8 @@
       ['熱度', rec.heat ? heatLabel(rec.heat) : ''],
       ['結果', ['估車'].concat(flagList(rec)).join('、')],
       ['追蹤狀態', flagsOf(rec).followStatus],
-      ['下次聯絡日', rec.nextContactDate]
+      ['下次聯絡日', rec.nextContactDate],
+      ['備註', clipNote(cleanNote(rec), 200)]
     ];
   }
   function buyPlainText(rec, isUpdate) {
@@ -1803,6 +1820,7 @@
     splitSourceNote: splitSourceNote,
     joinSourceNote: joinSourceNote,
     sourceDisplay: sourceDisplay,
+    cleanNote: cleanNote,
     visitNoteBlock: visitNoteBlock,
     mapLegacySource: mapLegacySource,
     mergeSourceCounts: mergeSourceCounts,
