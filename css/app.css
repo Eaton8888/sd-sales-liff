@@ -1140,3 +1140,11 @@ img, svg { display: block; }
   box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(var(--accent-rgb), 0.28);
   border-color: var(--accent);
 }
+
+/* 篩選後捲到卡片時，避開固定頂欄 */
+.today-feed,
+.today-feed .note-card,
+.today-feed article.visit,
+.inbox-bar {
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}

@@ -29,6 +29,35 @@
     var p = taipeiParts();
     return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute + ':' + p.second;
   }
+
+  /**
+   * 顯示台灣時間 HH:MM。
+   * - 帶 Z 或 ±時區的 ISO 瞬間值：依 Asia/Taipei 換算（避免把 08:49Z 切成 08:49）。
+   * - 無時區的「yyyy-MM-dd HH:mm:ss」（後端 nowStr_ / formatMaybeDate_ 的台北牆鐘）：直接取 HH:MM，不經 new Date()，以免瀏覽器時區把台北時間再加減一次。
+   */
+  function shortTime(value) {
+    if (value == null || value === '') return '';
+    if (value instanceof Date) {
+      if (isNaN(value.getTime())) return '';
+      var pd = taipeiParts(value);
+      return pd.hour + ':' + pd.minute;
+    }
+    var s = String(value).trim();
+    if (!s) return '';
+    var inst = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i);
+    if (inst) {
+      var iso = s.indexOf('T') >= 0 ? s : s.replace(' ', 'T');
+      var d = new Date(iso);
+      if (!isNaN(d.getTime())) {
+        var p2 = taipeiParts(d);
+        return p2.hour + ':' + p2.minute;
+      }
+    }
+    var naive = s.match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/);
+    if (naive) return naive[1];
+    if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
+    return s;
+  }
   function ymLabel(ym) {
     var a = String(ym || '').split('-');
     return a[0] + '年' + Number(a[1]) + '月';
@@ -1667,7 +1696,7 @@
     if (!text) return null;
     var who = rec.managerReplyBy || '主管';
     var tm = String(rec.managerReplyAt || '');
-    var hhmm = tm.length >= 16 ? tm.slice(11, 16) : tm;
+    var hhmm = shortTime(tm);
     var lab = '主管回覆（' + who + (hhmm ? ' ' + hhmm : '') + '）';
     return el('div', { class: 'reply-thread' },
       el('div', { class: 'reply-thread-lab', text: lab }),
@@ -1977,7 +2006,7 @@
 
   function overviewRow(v, isNew) {
     var heat = String(v.heat || '').trim();
-    var time = String(v.createdAt || '').slice(11, 16) || '—';
+    var time = shortTime(v.createdAt) || '—';
     var mid = [
       { type: 'text', text: clipText(v.customerName || '（未填稱呼）', 14) + (isNew ? '　NEW' : ''), size: 'sm', color: '#FFFFFF', weight: 'bold', wrap: false },
       { type: 'text', text: clipText(v.carModel || '—', 22), size: 'xxs', color: '#AAAAAA', wrap: false }
@@ -2131,6 +2160,8 @@
     toast: toast,
     todayStr: todayStr,
     monthStr: monthStr,
+    shortTime: shortTime,
+    nowStr: nowStr,
     ymLabel: ymLabel,
     shiftMonth: shiftMonth,
     pct: pct,

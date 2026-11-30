@@ -23,7 +23,7 @@
     return el('article', { class: cls, id: focusId, 'data-focus': 'visit:' + v.visitId },
       el('div', { class: 'visit-top' },
         el('div', {},
-          el('div', { class: 'visit-id', text: v.visitId + (v.createdAt ? '　' + String(v.createdAt).slice(11, 16) : '') }),
+          el('div', { class: 'visit-id', text: v.visitId + (v.createdAt ? '　' + SD.shortTime(v.createdAt) : '') }),
           el('div', { class: 'visit-name', text: v.customerName || '（未填稱呼）' })
         ),
         hasNote ? SD.replyBadge(v, true) : null
@@ -58,7 +58,7 @@
       el('div', { class: 'note-head' },
         el('div', {},
           el('span', { class: 'note-who', text: n.staffName }),
-          el('span', { class: 'note-time', text: String(n.createdAt || '').slice(11, 16) })
+          el('span', { class: 'note-time', text: SD.shortTime(n.createdAt) })
         ),
         has ? SD.replyBadge(n, true) : null
       ),
@@ -149,6 +149,7 @@
       var scope = isMgr ? 'store' : 'self';
       var filterId = '';
       var filterMode = '';
+      var scrollToFeed = false;
       var replyOpen = null;
       var summary = null;
       var visits = [];
@@ -296,16 +297,60 @@
         if (!isMgr || scope !== 'store') return null;
         var c = inboxCounts();
         return el('div', { class: 'inbox-bar' },
-          el('div', { class: 'inbox-sum', text: '待回覆日誌 ' + c.pendingNotes + ' 則・待回覆備註 ' + c.pendingRemarks + ' 筆' }),
+          el('div', { class: 'inbox-sum', text: '待回覆：日誌' + c.pendingNotes + '筆/備註' + c.pendingRemarks + '筆' }),
           el('div', { class: 'inbox-filters' },
-            el('button', { class: 'chip' + (filterMode === '' ? ' is-on' : ''), type: 'button', text: '全部', onclick: function () { filterMode = ''; renderKeepFocus(); } }),
-            el('button', { class: 'chip' + (filterMode === 'notes' ? ' is-on' : ''), type: 'button', text: '只看有備註', onclick: function () { filterMode = 'notes'; renderKeepFocus(); } }),
-            el('button', { class: 'chip' + (filterMode === 'pending' ? ' is-on' : ''), type: 'button', text: '只看待回覆', onclick: function () { filterMode = 'pending'; renderKeepFocus(); } })
+            el('button', { class: 'chip' + (filterMode === '' ? ' is-on' : ''), type: 'button', text: '全部', onclick: function () { setFilter(''); } }),
+            el('button', { class: 'chip' + (filterMode === 'notes' ? ' is-on' : ''), type: 'button', text: '只看有備註', onclick: function () { setFilter('notes'); } }),
+            el('button', { class: 'chip' + (filterMode === 'pending' ? ' is-on' : ''), type: 'button', text: '只看待回覆', onclick: function () { setFilter('pending'); } })
           )
         );
       }
 
-      function isHighlight(kindName, rec) {
+      function setFilter(mode) {
+        filterMode = mode;
+        scrollToFeed = (mode === 'notes' || mode === 'pending');
+        renderKeepFocus();
+      }
+
+      function statsKids(kindName, data, cnt) {
+        if (filterMode) return [];
+        if (kindName === 'buy') {
+          return [
+            el('div', { class: 'stats-4' },
+              stat('估車', data.appraisalCount), stat('下訂', cnt.order), stat('成交', cnt.deal), stat('退訂', cnt.cancel)),
+            el('p', { class: 'check-hint', text: '每一筆收車回報都算一次估車；下訂、成交、退訂另外計算。' }),
+            el('div', { class: 'section-title', text: '追蹤狀態' }),
+            el('div', { class: 'card' }, bars(cnt.follow)),
+            el('div', { class: 'section-title', text: '客戶來源' }),
+            el('div', { class: 'card' }, bars(SD.mergeSourceCounts(data.sourceCounts)))
+          ];
+        }
+        return [
+          el('div', { class: 'stats-4' },
+            stat('帶看', data.visitCount), stat('下訂', cnt.order), stat('成交', cnt.deal), stat('退訂', cnt.cancel)
+          ),
+          el('p', { class: 'check-hint', text: '每一筆看車回報都算一次帶看；下訂、成交、退訂另外計算。' }),
+          el('div', { class: 'section-title', text: '追蹤狀態' }),
+          el('div', { class: 'card' }, bars(cnt.follow)),
+          el('div', { class: 'section-title', text: '客戶來源' }),
+          el('div', { class: 'card' }, bars(SD.mergeSourceCounts(data.sourceCounts)))
+        ];
+      }
+
+      function journalNotes() {
+        if (!(isMgr && scope === 'store')) return { all: [], visible: [] };
+        if (!filterId) {
+          var all = (summary && summary.dailyNotes) || [];
+          return { all: all, visible: all.filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); }) };
+        }
+        if (summary && summary.dailyNoteMeta && String(summary.dailyNoteMeta.note || '').trim()) {
+          var one = [summary.dailyNoteMeta];
+          return { all: one, visible: one.filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); }) };
+        }
+        return { all: [], visible: [] };
+      }
+
+            function isHighlight(kindName, rec) {
         if (kindName === 'visit') return deepFocus === 'visit' && rec.visitId === deepId;
         if (kindName === 'buy') return deepFocus === 'buy' && rec.buyId === deepId;
         if (kindName === 'note') return deepFocus === 'note' && rec.staffId === (deepStaff || rec.staffId);
@@ -327,20 +372,23 @@
         } else {
           var c = countsOf(buyData);
           if (loading) kids.push(SD.loadingNote('更新中…'));
-          kids.push(el('div', { class: 'stats-4' },
-            stat('估車', buyData.appraisalCount), stat('下訂', c.order), stat('成交', c.deal), stat('退訂', c.cancel)));
-          kids.push(el('p', { class: 'check-hint', text: '每一筆收車回報都算一次估車；下訂、成交、退訂另外計算。' }));
-          kids.push(el('div', { class: 'section-title', text: '追蹤狀態' }));
-          kids.push(el('div', { class: 'card' }, bars(c.follow)));
-          kids.push(el('div', { class: 'section-title', text: '客戶來源' }));
-          kids.push(el('div', { class: 'card' }, bars(SD.mergeSourceCounts(buyData.sourceCounts))));
+          kids = kids.concat(statsKids('buy', buyData, c));
           var fu = (buyData.followUps || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
-          kids.push(el('div', { class: 'section-title' }, el('span', { text: '今日待跟進' }), el('span', { class: 'count', text: fu.length + ' 筆' })));
-          kids.push(fu.length ? fu.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }) : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }));
           var recs = (buyData.records || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
-          kids.push(el('div', { class: 'section-title' }, el('span', { text: '今日收車列表' }), el('span', { class: 'count', text: recs.length + ' 筆' })));
-          kids.push(recs.length ? recs.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }) : el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的收車紀錄。' : '今天還沒有收車紀錄。' }));
-          kids.push(el('p', { class: 'hint', style: { marginTop: '16px' }, text: '工作日誌在「賣車」分頁填寫。' }));
+          var feed = [];
+          if (fu.length) {
+            feed.push(el('div', { class: 'section-title' }, el('span', { text: '今日待跟進' }), el('span', { class: 'count', text: fu.length + ' 筆' })));
+            feed.push(fu.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }));
+          }
+          if (recs.length) {
+            feed.push(el('div', { class: 'section-title' }, el('span', { text: '今日收車列表' }), el('span', { class: 'count', text: recs.length + ' 筆' })));
+            feed.push(recs.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }));
+          }
+          if (filterMode && !fu.length && !recs.length) {
+            feed.push(el('div', { class: 'empty', text: '目前篩選條件下沒有符合的紀錄。' }));
+          }
+          if (feed.length) kids.push(el('div', { class: 'today-feed' }, feed));
+          if (!filterMode) kids.push(el('p', { class: 'hint', style: { marginTop: '16px' }, text: '工作日誌在「賣車」分頁填寫。' }));
         }
         SD.setApp([
           SD.topbar(me),
@@ -386,54 +434,36 @@
         var kids = headExtra.concat(loading ? [SD.loadingNote('更新中…')] : []);
         var bar = inboxBar();
         if (bar) kids.push(bar);
-        kids = kids.concat([
-          el('div', { class: 'stats-4' },
-            stat('帶看', summary.visitCount), stat('下訂', cnt.order), stat('成交', cnt.deal), stat('退訂', cnt.cancel)
-          ),
-          el('p', { class: 'check-hint', text: '每一筆看車回報都算一次帶看；下訂、成交、退訂另外計算。' }),
-          el('div', { class: 'section-title', text: '追蹤狀態' }),
-          el('div', { class: 'card' }, bars(cnt.follow)),
-          el('div', { class: 'section-title', text: '客戶來源' }),
-          el('div', { class: 'card' }, bars(SD.mergeSourceCounts(summary.sourceCounts)))
-        ]);
+        kids = kids.concat(statsKids('visit', summary, cnt));
 
         var fu = (summary.followUps || []).filter(function (v) { return cardPassesFilter(filterMode, v, 'visit'); });
-        kids.push(el('div', { class: 'section-title' },
-          el('span', { text: '今日待跟進' }),
-          el('span', { class: 'count', text: fu.length + ' 筆' })
-        ));
-        kids.push(fu.length
-          ? fu.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); })
-          : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }));
-
         var vis = visits.filter(function (v) { return cardPassesFilter(filterMode, v, 'visit'); });
-        kids.push(el('div', { class: 'section-title' },
-          el('span', { text: '今日看車列表' }),
-          el('span', { class: 'count', text: vis.length + ' 筆' })
-        ));
-        kids.push(vis.length
-          ? vis.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); })
-          : el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的看車紀錄。' : '今天還沒有看車紀錄。' }));
-
-        if (isMgr && scope === 'store' && !filterId) {
-          var un = summary.unreported || [];
-          kids.push(el('div', { class: 'section-title', text: '尚未回報' }));
-          kids.push(un.length
-            ? el('div', { class: 'unreported' }, un.map(function (s) { return el('span', { class: 'pill', text: s.name + '（' + s.staffId + '）' }); }))
-            : el('div', { class: 'empty', text: '所有業務都已回報。' }));
-          var notes = (summary.dailyNotes || []).filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); });
-          kids.push(el('div', { class: 'section-title', text: '每日工作日誌' }));
-          if (notes.length) {
-            notes.forEach(function (n) {
-              kids.push(journalCard(n, Object.assign({ highlight: isHighlight('note', n) }, rh)));
-            });
-          } else {
-            kids.push(el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的工作日誌。' : '還沒有人提交工作日誌。' }));
-          }
-        } else if (isMgr && scope === 'store' && filterId && summary.dailyNoteMeta) {
-          kids.push(el('div', { class: 'section-title', text: '每日工作日誌' }));
-          kids.push(journalCard(summary.dailyNoteMeta, Object.assign({ highlight: isHighlight('note', summary.dailyNoteMeta) }, rh)));
+        var jn = journalNotes();
+        var feed = [];
+        if (jn.all.length && jn.visible.length) {
+          feed.push(el('div', { class: 'section-title', text: '每日工作日誌' }));
+          jn.visible.forEach(function (n) {
+            feed.push(journalCard(n, Object.assign({ highlight: isHighlight('note', n) }, rh)));
+          });
         }
+        if (fu.length) {
+          feed.push(el('div', { class: 'section-title' },
+            el('span', { text: '今日待跟進' }),
+            el('span', { class: 'count', text: fu.length + ' 筆' })
+          ));
+          feed.push(fu.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); }));
+        }
+        if (vis.length) {
+          feed.push(el('div', { class: 'section-title' },
+            el('span', { text: '今日看車列表' }),
+            el('span', { class: 'count', text: vis.length + ' 筆' })
+          ));
+          feed.push(vis.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); }));
+        }
+        if (filterMode && !jn.visible.length && !fu.length && !vis.length) {
+          feed.push(el('div', { class: 'empty', text: '目前篩選條件下沒有符合的紀錄。' }));
+        }
+        if (feed.length) kids.push(el('div', { class: 'today-feed' }, feed));
 
         if (!isMgr || scope === 'self' || (filterId === me.staffId) || (isMgr && scope === 'store' && !filterId)) {
           /* 主管在全店檢視時仍可寫自己的工作日誌 */
@@ -463,6 +493,13 @@
 
       function afterRender() {
         if (loading) return;
+        if (scrollToFeed) {
+          scrollToFeed = false;
+          var feed = document.querySelector('.today-feed');
+          if (feed) {
+            try { feed.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { feed.scrollIntoView(); }
+          }
+        }
         if (deepApplied || !deepFocus) return;
         var sel = '';
         if (deepFocus === 'visit' && deepId) sel = '#focus-visit-' + CSS.escape(deepId);

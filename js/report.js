@@ -20,7 +20,7 @@
     return el('article', { class: 'visit' },
       el('div', { class: 'visit-top' },
         el('div', {},
-          el('div', { class: 'visit-id', text: v.visitId + (v.createdAt ? '　' + String(v.createdAt).slice(11, 16) : '') }),
+          el('div', { class: 'visit-id', text: v.visitId + (v.createdAt ? '　' + SD.shortTime(v.createdAt) : '') }),
           el('div', { class: 'visit-name', text: v.customerName || '（未填稱呼）' })
         ),
         edit

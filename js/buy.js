@@ -52,7 +52,7 @@
     return el('article', { class: 'visit' + (opts.highlight ? ' is-focus' : ''), id: 'focus-buy-' + b.buyId, 'data-focus': 'buy:' + b.buyId },
       el('div', { class: 'visit-top' },
         el('div', {},
-          el('div', { class: 'visit-id', text: b.buyId + (b.createdAt ? '　' + String(b.createdAt).slice(11, 16) : '') }),
+          el('div', { class: 'visit-id', text: b.buyId + (b.createdAt ? '　' + SD.shortTime(b.createdAt) : '') }),
           el('div', { class: 'visit-name', text: b.sellerName || '（未填姓名）' })
         ),
         topRight.length ? el('div', { class: 'visit-top-actions' }, topRight) : null
