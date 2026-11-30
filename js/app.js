@@ -311,12 +311,32 @@
       B('P' + tid + '-0004', 'SD002', '陳美玲', today, today + ' 16:20:00', '範例賣方丁', '其他', 'Honda Fit', '2017', 8.0, 40, 35, 'C', '', '未成交', '', '【來源】只填來源')
     ];
     goals.forEach(function (g) { g.buyVisitGoal = 8; g.buyOrderGoal = 3; g.buyDealGoal = 2; });
+    function withReply(o) {
+      if (o.managerReply == null) o.managerReply = '';
+      if (o.managerReplyBy == null) o.managerReplyBy = '';
+      if (o.managerReplyAt == null) o.managerReplyAt = '';
+      return o;
+    }
+    visits.forEach(withReply);
+    buys.forEach(withReply);
+    notes.forEach(withReply);
     return { staff: staff, options: options, visits: visits, buys: buys, notes: notes, goals: goals, seq: 4 };
   }
 
   var mockStore = null;
+  function persistMockStore() {
+    try {
+      if (mockStore) sessionStorage.setItem('sd-mock-store', JSON.stringify(mockStore));
+    } catch (e) {}
+  }
   function store() {
-    if (!mockStore) mockStore = seedMock();
+    if (!mockStore) {
+      try {
+        var raw = sessionStorage.getItem('sd-mock-store');
+        if (raw) mockStore = JSON.parse(raw);
+      } catch (e) { mockStore = null; }
+      if (!mockStore) mockStore = seedMock();
+    }
     return mockStore;
   }
   function currentMockStaff() {
@@ -450,7 +470,7 @@
     }
     if (action === 'batch') {
       return (payload.calls || []).map(function (c) {
-        try { return { ok: true, data: mockApi(c.action, c, idToken) }; }
+        try { var md = mockApi(c.action, c, idToken); persistMockStore(); return { ok: true, data: md }; }
         catch (e) { return { ok: false, error: e.message, code: e.code }; }
       });
     }
@@ -478,9 +498,11 @@
         updatedAt: nowStr(),
         carPlate: String(payload.carPlate || '').toUpperCase(),
         carPrice: payload.carPrice === '' || payload.carPrice == null ? '' : Number(payload.carPrice),
-        spareKey: payload.spareKey || ''
+        spareKey: payload.spareKey || '',
+        managerReply: '', managerReplyBy: '', managerReplyAt: ''
       };
       db.visits.unshift(rec);
+      maybeMockManagerNotify_('visit', rec, true, '');
       return rec;
     }
     if (action === 'updateVisit') {
@@ -488,10 +510,12 @@
       if (!found) throw apiError('找不到這筆看車紀錄。', 'NOT_FOUND');
       if (!isManagerRole(me.role) && found.staffId !== me.staffId) throw apiError('只能修改自己的紀錄。', 'FORBIDDEN');
       if (!isManagerRole(me.role) && found.visitDate !== todayStr()) throw apiError('已超過可修改時間，僅能修改當日紀錄，請洽主管協助。', 'FORBIDDEN');
+      var prevVisitNote = found.note;
       ['visitDate', 'customerName', 'customerPhone', 'customerSource', 'carModel', 'budgetRange', 'heat', 'ordered', 'dealt', 'cancelled', 'followStatus', 'nextContactDate', 'note', 'carPlate', 'carPrice', 'spareKey'].forEach(function (k) {
         if (Object.prototype.hasOwnProperty.call(payload, k) && payload[k] !== undefined) found[k] = payload[k];
       });
       found.updatedAt = nowStr();
+      maybeMockManagerNotify_('visit', found, false, prevVisitNote);
       return found;
     }
     if (action === 'listToday') {
@@ -512,13 +536,18 @@
     if (action === 'saveDailyNote') {
       var d = payload.date || todayStr();
       var existing = db.notes.filter(function (n) { return n.date === d && n.staffId === me.staffId; })[0];
+      var savedNote;
       if (existing) {
         existing.note = payload.note;
-        return { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: existing.createdAt, updated: true };
+        savedNote = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: existing.createdAt, updated: true,
+          managerReply: existing.managerReply || '', managerReplyBy: existing.managerReplyBy || '', managerReplyAt: existing.managerReplyAt || '' };
+      } else {
+        var row = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: nowStr(), managerReply: '', managerReplyBy: '', managerReplyAt: '' };
+        db.notes.push(row);
+        savedNote = Object.assign({ updated: false }, row);
       }
-      var row = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: nowStr() };
-      db.notes.push(row);
-      return Object.assign({ updated: false }, row);
+      if (String(payload.note || '').trim()) maybeMockManagerNotify_('note', savedNote, true, '');
+      return savedNote;
     }
     if (action === 'todaySummary') {
       var d2 = payload.date || todayStr();
@@ -543,8 +572,33 @@
         var sid = fid || me.staffId;
         var note = db.notes.filter(function (n) { return n.date === d2 && n.staffId === sid; })[0];
         out.dailyNote = note ? note.note : '';
+        out.dailyNoteMeta = note || null;
       }
       return out;
+    }
+    if (action === 'replyDailyNote' || action === 'replyVisitNote' || action === 'replyBuyNote') {
+      if (!isManagerRole(me.role)) throw apiError('沒有權限回覆。', 'FORBIDDEN');
+      var replyText = String(payload.reply == null ? '' : payload.reply).trim();
+      if (!replyText) throw apiError('請填寫回覆內容。', 'VALIDATION');
+      var target = null;
+      if (action === 'replyDailyNote') {
+        var rd = payload.date || todayStr();
+        var rs = payload.staffId || '';
+        target = db.notes.filter(function (n) { return n.date === rd && n.staffId === rs; })[0];
+        if (!target) throw apiError('找不到這筆工作日誌。', 'NOT_FOUND');
+      } else if (action === 'replyVisitNote') {
+        target = db.visits.filter(function (v) { return v.visitId === payload.visitId; })[0];
+        if (!target) throw apiError('找不到這筆看車紀錄。', 'NOT_FOUND');
+      } else {
+        target = db.buys.filter(function (b) { return b.buyId === payload.buyId; })[0];
+        if (!target) throw apiError('找不到這筆收車紀錄。', 'NOT_FOUND');
+      }
+      target.managerReply = replyText;
+      target.managerReplyBy = me.name;
+      target.managerReplyAt = nowStr();
+      var kind = action === 'replyDailyNote' ? 'note' : (action === 'replyVisitNote' ? 'visit' : 'buy');
+      recordManagerNotify(staffReplyNotifyFlex(kind, target, me.name), 'staff');
+      return Object.assign({}, target);
     }
     if (action === 'monthStats') {
       var month = payload.month || monthStr();
@@ -600,6 +654,7 @@
     if (action === 'createBuy' || action === 'updateBuy') {
       if (!payload.sellerName) throw apiError('請填寫賣方客人姓名。', 'VALIDATION');
       var bRec;
+      var prevBuyNote = '';
       if (action === 'createBuy') {
         db.seq += 1;
         var bd = payload.buyDate || todayStr();
@@ -609,6 +664,7 @@
         bRec = db.buys.filter(function (b) { return b.buyId === payload.buyId; })[0];
         if (!bRec) throw apiError('找不到這筆收車紀錄。', 'NOT_FOUND');
         if (!isManagerRole(me.role) && bRec.staffId !== me.staffId) throw apiError('只能修改自己的紀錄。', 'FORBIDDEN');
+        prevBuyNote = bRec.note || '';
       }
       ['buyDate', 'sellerName', 'sellerPhone', 'customerSource', 'carModel', 'carYear', 'heat', 'followStatus', 'nextContactDate', 'note', 'spareKey'].forEach(function (k) {
         if (k in payload) bRec[k] = payload[k] == null ? '' : payload[k];
@@ -618,7 +674,11 @@
       });
       ['ordered', 'dealt', 'cancelled'].forEach(function (k) { if (k in payload) bRec[k] = !!payload[k]; });
       if (!bRec.buyDate) bRec.buyDate = todayStr();
+      if (bRec.managerReply == null) bRec.managerReply = '';
+      if (bRec.managerReplyBy == null) bRec.managerReplyBy = '';
+      if (bRec.managerReplyAt == null) bRec.managerReplyAt = '';
       bRec.updatedAt = nowStr();
+      maybeMockManagerNotify_('buy', bRec, action === 'createBuy', prevBuyNote);
       return Object.assign({}, bRec);
     }
     if (action === 'buyToday') {
@@ -679,7 +739,7 @@
   async function api(action, payload) {
     if (MOCK) {
       await new Promise(function (r) { setTimeout(r, MOCK_DELAY); });
-      return mockApi(action, payload || {}, idToken);
+      var mr = mockApi(action, payload || {}, idToken); persistMockStore(); return mr;
     }
     await liffReady;
     return realApi(action, payload, idToken);
@@ -1387,6 +1447,272 @@
     return clipRaw(lines.join('\n'), 5000);
   }
 
+  var LIFF_TODAY_URL = 'https://liff.line.me/2012761459-Dj3AfwMQ';
+
+  function recordManagerNotify(flex, channel) {
+    if (typeof global !== 'undefined') {
+      global.__sdLastManagerNotifies = global.__sdLastManagerNotifies || [];
+      global.__sdLastStaffNotifies = global.__sdLastStaffNotifies || [];
+      if (channel === 'staff') {
+        global.__sdLastStaffNotifies.push(flex);
+        global.__sdLastStaffNotify = flex;
+      } else {
+        global.__sdLastManagerNotifies.push(flex);
+        global.__sdLastManagerNotify = flex;
+      }
+    }
+    return flex;
+  }
+
+  function maybeMockManagerNotify_(kind, rec, isNew, prevNote) {
+    try {
+      var now = cleanNote(rec);
+      if (kind === 'note') now = String((rec && rec.note) || '').trim();
+      if (!now) return;
+      var prev = kind === 'note' ? '' : cleanNote({ note: prevNote || '' });
+      if (!isNew && now === prev) return;
+      var msg = kind === 'buy' ? managerBuyNotifyFlex(rec)
+        : kind === 'note' ? managerDailyNoteNotifyFlex(rec)
+        : managerVisitNotifyFlex(rec);
+      recordManagerNotify(msg, 'manager');
+    } catch (err) {
+      console.warn('[SD] mock 主管通知略過', err);
+    }
+  }
+
+  function todayLiffUrl(query) {
+    var q = String(query || '');
+    if (q && q.charAt(0) !== '?') q = '?' + q;
+    return LIFF_TODAY_URL + q;
+  }
+
+  function flexNotifyBubble(title, rows, buttonLabel, uri, accent) {
+    var contents = (rows || []).filter(Boolean);
+    return {
+      type: 'bubble',
+      size: 'kilo',
+      styles: {
+        header: { backgroundColor: '#0A0A0A' },
+        body: { backgroundColor: '#0A0A0A' },
+        footer: { backgroundColor: '#0A0A0A' }
+      },
+      header: flexHeader(title, accent || '#D7192A'),
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0A0A0A',
+        paddingAll: '16px',
+        paddingTop: '8px',
+        spacing: 'sm',
+        contents: contents.length ? contents : [{ type: 'text', text: '請至今日總結查看', size: 'sm', color: '#FFFFFF', wrap: true }]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0A0A0A',
+        paddingAll: '16px',
+        paddingTop: '0px',
+        contents: [{
+          type: 'button',
+          style: 'primary',
+          height: 'sm',
+          color: accent || '#D7192A',
+          action: { type: 'uri', label: buttonLabel, uri: uri }
+        }]
+      }
+    };
+  }
+
+  function managerVisitNotifyFlex(rec) {
+    rec = rec || {};
+    var note = clipNote(cleanNote(rec), 120);
+    var rows = [
+      flexRow('業務', rec.staffName),
+      flexRow('客戶稱呼', rec.customerName),
+      flexRow('看車車款', rec.carModel),
+      flexRow('備註', note)
+    ];
+    var uri = todayLiffUrl('scope=store&focus=visit&id=' + encodeURIComponent(rec.visitId || ''));
+    return {
+      type: 'flex',
+      altText: clipText('業務提交客戶備註：' + (rec.staffName || '') + ' ' + (rec.customerName || '') + ' ' + note, 400),
+      contents: flexNotifyBubble('業務提交客戶備註', rows, '查看並回覆', uri, '#D7192A')
+    };
+  }
+
+  function managerBuyNotifyFlex(rec) {
+    rec = rec || {};
+    var note = clipNote(cleanNote(rec), 120);
+    var rows = [
+      flexRow('業務', rec.staffName),
+      flexRow('賣方客人', rec.sellerName),
+      flexRow('車款', rec.carModel),
+      flexRow('備註', note)
+    ];
+    var uri = todayLiffUrl('mode=buy&scope=store&focus=buy&id=' + encodeURIComponent(rec.buyId || ''));
+    return {
+      type: 'flex',
+      altText: clipText('業務提交收車備註：' + (rec.staffName || '') + ' ' + (rec.sellerName || '') + ' ' + note, 400),
+      contents: flexNotifyBubble('業務提交收車備註', rows, '查看並回覆', uri, '#D7192A')
+    };
+  }
+
+  function managerDailyNoteNotifyFlex(rec) {
+    rec = rec || {};
+    var preview = clipNote(rec.note || '', 120);
+    var rows = [
+      flexRow('業務', rec.staffName),
+      flexRow('日期', rec.date),
+      flexRow('工作日誌', preview)
+    ];
+    var uri = todayLiffUrl('scope=store&focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + '&date=' + encodeURIComponent(rec.date || ''));
+    return {
+      type: 'flex',
+      altText: clipText('業務提交每日工作日誌：' + (rec.staffName || '') + ' ' + preview, 400),
+      contents: flexNotifyBubble('業務提交每日工作日誌', rows, '查看並回覆', uri, '#D7192A')
+    };
+  }
+
+  function staffReplyNotifyFlex(kind, rec, managerName) {
+    rec = rec || {};
+    var reply = clipNote(rec.managerReply || '', 120);
+    var title = '主管已回覆你的工作日誌';
+    var subjectLabel = '工作日誌';
+    var subject = rec.date || '';
+    var query = 'focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + '&date=' + encodeURIComponent(rec.date || '');
+    if (kind === 'visit') {
+      title = '主管已回覆你的看車備註';
+      subjectLabel = '客戶／車款';
+      subject = String((rec.customerName || '') + '　' + (rec.carModel || '')).trim();
+      query = 'focus=visit&id=' + encodeURIComponent(rec.visitId || '');
+    } else if (kind === 'buy') {
+      title = '主管已回覆你的收車備註';
+      subjectLabel = '賣方／車款';
+      subject = String((rec.sellerName || '') + '　' + (rec.carModel || '')).trim();
+      query = 'mode=buy&focus=buy&id=' + encodeURIComponent(rec.buyId || '');
+    }
+    var rows = [
+      flexRow('回覆主管', managerName || rec.managerReplyBy),
+      flexRow(subjectLabel, subject),
+      flexRow('回覆內容', reply)
+    ];
+    return {
+      type: 'flex',
+      altText: clipText(title + '：' + reply, 400),
+      contents: flexNotifyBubble(title, rows, '查看詳情', todayLiffUrl(query), '#D7192A')
+    };
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function renderFlexRowHtml(row) {
+    if (!row) return '';
+    if (row.type === 'separator') return '<div class="fx-sep"></div>';
+    if (row.type === 'text') {
+      return '<div class="fx-text" style="color:' + escapeHtml(row.color || '#fff') + '">' + escapeHtml(row.text) + '</div>';
+    }
+    if (row.type === 'box' && row.layout === 'horizontal') {
+      var a = row.contents && row.contents[0];
+      var b = row.contents && row.contents[1];
+      return '<div class="fx-row"><span class="fx-lab">' + escapeHtml(a && a.text) + '</span><span class="fx-val">' + escapeHtml(b && b.text) + '</span></div>';
+    }
+    return '';
+  }
+
+  function renderFlexMessageHtml(flex) {
+    flex = flex || {};
+    var b = flex.contents || {};
+    var header = (b.header && b.header.contents) || [];
+    var title = '';
+    var brand = '上達汽車';
+    header.forEach(function (c) {
+      if (c && c.type === 'text' && c.size === 'lg') title = c.text;
+      if (c && c.type === 'text' && c.size === 'xxs') brand = c.text;
+    });
+    var body = ((b.body && b.body.contents) || []).map(renderFlexRowHtml).join('');
+    var btn = '';
+    var footerBtn = b.footer && b.footer.contents && b.footer.contents[0];
+    if (footerBtn && footerBtn.type === 'button') {
+      var color = footerBtn.color || '#D7192A';
+      var label = footerBtn.action && footerBtn.action.label;
+      btn = '<div class="fx-btn" style="background:' + escapeHtml(color) + '">' + escapeHtml(label) + '</div>';
+    }
+    return '<article class="fx-card"><header class="fx-head"><div class="fx-brand">' + escapeHtml(brand) + '</div><div class="fx-title">' + escapeHtml(title) + '</div><div class="fx-bar"></div></header><div class="fx-body">' + body + '</div>' + (btn ? '<footer class="fx-foot">' + btn + '</footer>' : '') + '</article>';
+  }
+
+  function lineChatPreviewHtml(flexList, opts) {
+    opts = opts || {};
+    var name = opts.oaName || 'SD上達_業務系統';
+    var cards = (flexList || []).map(function (f) {
+      return '<div class="ln-msg"><div class="ln-oa">SD</div><div class="ln-bubble">' + renderFlexMessageHtml(f) + '</div></div>';
+    }).join('');
+    return '<div class="ln-app"><header class="ln-top"><div class="ln-top-name">' + escapeHtml(name) + '</div><div class="ln-top-sub">官方帳號</div></header><div class="ln-thread">' + cards + '</div></div>';
+  }
+
+  function replyBadge(rec, hasNote) {
+    if (!hasNote) return null;
+    var replied = !!(rec && String(rec.managerReply || '').trim());
+    return el('span', {
+      class: 'badge badge-reply ' + (replied ? 'is-replied' : 'is-pending'),
+      text: replied ? '已回覆' : '待回覆'
+    });
+  }
+
+  function replyThread(rec) {
+    var text = String((rec && rec.managerReply) || '').trim();
+    if (!text) return null;
+    var who = rec.managerReplyBy || '主管';
+    var tm = String(rec.managerReplyAt || '');
+    var hhmm = tm.length >= 16 ? tm.slice(11, 16) : tm;
+    var lab = '主管回覆（' + who + (hhmm ? ' ' + hhmm : '') + '）';
+    return el('div', { class: 'reply-thread' },
+      el('div', { class: 'reply-thread-lab', text: lab }),
+      el('div', { class: 'reply-thread-text', text: text })
+    );
+  }
+
+  function managerReplySection(rec, opts) {
+    opts = opts || {};
+    var kind = opts.kind || 'visit';
+    var hasNote = opts.hasNote;
+    if (hasNote == null) {
+      hasNote = kind === 'note' ? !!(rec && String(rec.note || '').trim()) : !!cleanNote(rec);
+    }
+    var kids = [];
+    if (opts.includeNote && hasNote && kind !== 'note') {
+      var nb = visitNoteBlock(rec);
+      if (nb) kids.push(nb);
+    }
+    var thread = replyThread(rec);
+    if (thread) kids.push(thread);
+    if (opts.isMgr && hasNote) {
+      var existing = !!(rec && String(rec.managerReply || '').trim());
+      if (!opts.open) {
+        kids.push(el('button', {
+          class: 'btn btn-ghost btn-reply', type: 'button',
+          text: existing ? '修改回覆' : '回覆',
+          onclick: function (e) { e.preventDefault(); e.stopPropagation(); if (opts.onOpen) opts.onOpen(kind, rec); }
+        }));
+      } else {
+        kids.push(el('div', { class: 'reply-composer' },
+          el('textarea', {
+            class: 'textarea', id: opts.inputId || ('reply-' + kind),
+            maxlength: '2000', placeholder: '輸入要回覆給業務的內容…'
+          }, rec.managerReply || ''),
+          el('div', { class: 'reply-actions' },
+            el('button', { class: 'btn btn-primary', type: 'button', text: '送出回覆', onclick: function (e) { e.preventDefault(); e.stopPropagation(); if (opts.onSubmit) opts.onSubmit(kind, rec); } }),
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '取消', onclick: function (e) { e.preventDefault(); e.stopPropagation(); if (opts.onCancel) opts.onCancel(); } })
+          )
+        ));
+      }
+    }
+    return kids.length ? el('div', { class: 'reply-section' }, kids) : null;
+  }
+
   function visitFlexMessage(rec, isUpdate) {
     rec = rec || {};
     var rows = [
@@ -1822,6 +2148,16 @@
     sourceDisplay: sourceDisplay,
     cleanNote: cleanNote,
     visitNoteBlock: visitNoteBlock,
+    replyBadge: replyBadge,
+    replyThread: replyThread,
+    managerReplySection: managerReplySection,
+    managerVisitNotifyFlex: managerVisitNotifyFlex,
+    managerBuyNotifyFlex: managerBuyNotifyFlex,
+    managerDailyNoteNotifyFlex: managerDailyNoteNotifyFlex,
+    staffReplyNotifyFlex: staffReplyNotifyFlex,
+    renderFlexMessageHtml: renderFlexMessageHtml,
+    lineChatPreviewHtml: lineChatPreviewHtml,
+    LIFF_TODAY_URL: LIFF_TODAY_URL,
     mapLegacySource: mapLegacySource,
     mergeSourceCounts: mergeSourceCounts,
     heatLabel: heatLabel,

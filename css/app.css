@@ -1053,3 +1053,90 @@ img, svg { display: block; }
 .price-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .price-pair .field { margin-bottom: 0; }
 .internal-tag { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--accent-soft); border: 1px solid var(--accent-soft); border-radius: 3px; padding: 0 4px; }
+
+/* v5 主管回覆、待回覆摘要、通知深連結高亮 */
+.badge-reply {
+  margin-left: 8px;
+  letter-spacing: 0.06em;
+}
+.badge-reply.is-pending {
+  background: rgba(215, 25, 42, 0.18);
+  border-color: #d7192a;
+  color: #ff8a93;
+}
+.badge-reply.is-replied {
+  background: rgba(61, 220, 151, 0.16);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.visit-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.visit-top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.inbox-bar {
+  margin: 8px 0 16px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+.inbox-sum {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+.inbox-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-family: inherit;
+}
+.chip.is-on {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: var(--accent);
+  color: #fff;
+}
+.reply-section { margin-top: 10px; }
+.btn-reply {
+  margin-top: 10px;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.reply-thread {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: rgba(61, 220, 151, 0.08);
+  border: 1px solid rgba(61, 220, 151, 0.35);
+  border-radius: var(--radius-sm);
+}
+.reply-thread-lab {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ok);
+  margin-bottom: 4px;
+}
+.reply-thread-text {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.reply-composer { margin-top: 10px; }
+.reply-composer .textarea { min-height: 88px; }
+.reply-actions { display: flex; gap: 8px; margin-top: 10px; }
+.reply-actions .btn { flex: 1; min-height: 44px; }
+.note-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.visit.is-focus,
+.note-card.is-focus {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(var(--accent-rgb), 0.28);
+  border-color: var(--accent);
+}

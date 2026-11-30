@@ -6,13 +6,27 @@
     return el('span', { class: 'badge badge-' + kind + '-' + value, text: (kind === 'heat' ? '熱度 ' : '') + value });
   }
 
-  function visitCard(v, showStaff) {
-    return el('article', { class: 'visit' },
+  function recOpen(replyOpen, kind, rec) {
+    if (!replyOpen) return false;
+    if (replyOpen.kind !== kind) return false;
+    if (kind === 'visit') return replyOpen.id === rec.visitId;
+    if (kind === 'buy') return replyOpen.id === rec.buyId;
+    if (kind === 'note') return replyOpen.id === rec.staffId && replyOpen.date === rec.date;
+    return false;
+  }
+
+  function visitCard(v, showStaff, opts) {
+    opts = opts || {};
+    var hasNote = !!SD.cleanNote(v);
+    var focusId = 'focus-visit-' + v.visitId;
+    var cls = 'visit' + (opts.highlight ? ' is-focus' : '');
+    return el('article', { class: cls, id: focusId, 'data-focus': 'visit:' + v.visitId },
       el('div', { class: 'visit-top' },
         el('div', {},
           el('div', { class: 'visit-id', text: v.visitId + (v.createdAt ? '　' + String(v.createdAt).slice(11, 16) : '') }),
           el('div', { class: 'visit-name', text: v.customerName || '（未填稱呼）' })
-        )
+        ),
+        hasNote ? SD.replyBadge(v, true) : null
       ),
       el('div', { class: 'visit-meta', text: [showStaff ? v.staffName : '', v.carModel, v.carPlate, SD.spareKeyText(v), v.customerPhone].filter(Boolean).join(' ｜ ') }),
       v.nextContactDate ? el('div', { class: 'visit-meta', text: '下次聯絡：' + v.nextContactDate }) : null,
@@ -22,7 +36,43 @@
         SD.flagList(v).map(function (r) { return badge('result', r); }),
         SD.flagsOf(v).followStatus ? badge('result', SD.flagsOf(v).followStatus) : null
       ),
-      SD.visitNoteBlock(v)
+      SD.managerReplySection(v, {
+        kind: 'visit',
+        isMgr: opts.isMgr,
+        includeNote: true,
+        open: recOpen(opts.replyOpen, 'visit', v),
+        inputId: 'reply-visit',
+        onOpen: opts.onOpen,
+        onSubmit: opts.onSubmit,
+        onCancel: opts.onCancel
+      })
+    );
+  }
+
+  function journalCard(n, opts) {
+    opts = opts || {};
+    var has = !!(n && String(n.note || '').trim());
+    var focusId = 'focus-note-' + n.staffId;
+    var cls = 'card note-card' + (opts.highlight ? ' is-focus' : '');
+    return el('div', { class: cls, id: focusId, 'data-focus': 'note:' + n.staffId },
+      el('div', { class: 'note-head' },
+        el('div', {},
+          el('span', { class: 'note-who', text: n.staffName }),
+          el('span', { class: 'note-time', text: String(n.createdAt || '').slice(11, 16) })
+        ),
+        has ? SD.replyBadge(n, true) : null
+      ),
+      el('div', { class: 'note-text', text: n.note }),
+      SD.managerReplySection(n, {
+        kind: 'note',
+        isMgr: opts.isMgr,
+        hasNote: has,
+        open: recOpen(opts.replyOpen, 'note', n),
+        inputId: 'reply-note',
+        onOpen: opts.onOpen,
+        onSubmit: opts.onSubmit,
+        onCancel: opts.onCancel
+      })
     );
   }
 
@@ -63,6 +113,29 @@
     );
   }
 
+  function pendingRemark(rec) {
+    return !!SD.cleanNote(rec) && !String((rec && rec.managerReply) || '').trim();
+  }
+  function hasRemark(rec) {
+    return !!SD.cleanNote(rec);
+  }
+  function pendingJournal(n) {
+    return !!(n && String(n.note || '').trim()) && !String((n && n.managerReply) || '').trim();
+  }
+
+  function cardPassesFilter(filterMode, rec, kind) {
+    if (!filterMode) return true;
+    if (kind === 'note') {
+      var has = !!(rec && String(rec.note || '').trim());
+      if (filterMode === 'notes') return has;
+      if (filterMode === 'pending') return pendingJournal(rec);
+      return true;
+    }
+    if (filterMode === 'notes') return hasRemark(rec);
+    if (filterMode === 'pending') return pendingRemark(rec);
+    return true;
+  }
+
   SD.start({
     page: 'today',
     liffId: (window.SD_CONFIG || {}).liffIds.today,
@@ -71,24 +144,41 @@
       var isMgr = SD.isManagerRole(me.role);
       var kind = SD.initialKind();
       var buyData = null;
+      var buyInbox = null;
       var buyUpdating = false;
       var scope = isMgr ? 'store' : 'self';
       var filterId = '';
+      var filterMode = '';
+      var replyOpen = null;
       var summary = null;
       var visits = [];
       var note = '';
       var saving = false;
       var staffOptions = [];
+      var viewDate = SD.qp('date') || ctx.today();
+      var deepFocus = SD.qp('focus') || '';
+      var deepId = SD.qp('id') || '';
+      var deepStaff = SD.qp('staffId') || '';
+      var deepApplied = false;
+
+      if (isMgr && SD.qp('scope') === 'store') { scope = 'store'; filterId = ''; }
+      if (isMgr && SD.qp('scope') === 'self') { scope = 'self'; filterId = me.staffId; }
+      if (deepFocus === 'buy' || SD.qp('mode') === 'buy') kind = 'buy';
+      if (isMgr && (deepFocus === 'visit' || deepFocus === 'note' || deepFocus === 'buy')) {
+        scope = SD.qp('scope') === 'self' ? 'self' : 'store';
+        if (scope === 'store') filterId = '';
+      }
 
       var loading = false;
       var noteDirty = false;
       var seq = 0;
-      function cacheName() { return (kind === 'buy' ? 'buytoday_' : 'today_') + ctx.today() + '_' + scope + '_' + (filterId || ''); }
+      function cacheName() { return (kind === 'buy' ? 'buytoday_' : 'today_') + viewDate + '_' + scope + '_' + (filterId || ''); }
 
       function apply(results) {
         summary = results[0];
         var list = results[1];
         visits = list.visits || [];
+        if (results[2] && !(results[2] instanceof Error)) buyInbox = results[2];
         if (isMgr && scope === 'store' && !filterId) {
           var map = {};
           (list.visits || []).forEach(function (v) { map[v.staffId] = v.staffName; });
@@ -101,21 +191,60 @@
         }
       }
 
+      function replyHandlers() {
+        return {
+          isMgr: isMgr,
+          replyOpen: replyOpen,
+          onOpen: function (k, rec) {
+            if (k === 'visit') replyOpen = { kind: 'visit', id: rec.visitId };
+            else if (k === 'buy') replyOpen = { kind: 'buy', id: rec.buyId };
+            else replyOpen = { kind: 'note', id: rec.staffId, date: rec.date };
+            renderKeepFocus();
+          },
+          onSubmit: submitReply,
+          onCancel: function () { replyOpen = null; renderKeepFocus(); }
+        };
+      }
+
+      async function submitReply(k, rec) {
+        var input = document.getElementById('reply-' + k);
+        var text = ((input && input.value) || '').trim();
+        if (!text) { ctx.toast('請填寫回覆內容'); return; }
+        var action = 'replyVisitNote';
+        var payload = { reply: text };
+        if (k === 'visit') payload.visitId = rec.visitId;
+        else if (k === 'buy') { action = 'replyBuyNote'; payload.buyId = rec.buyId; }
+        else { action = 'replyDailyNote'; payload.date = rec.date || viewDate; payload.staffId = rec.staffId; }
+        try {
+          await ctx.api(action, payload);
+          replyOpen = null;
+          ctx.toast('已儲存並通知業務');
+          await refresh();
+        } catch (err) {
+          ctx.toast(err.message || '回覆失敗');
+        }
+      }
+
       async function fetchData() {
-        var payload = { date: ctx.today() };
+        var payload = { date: viewDate };
         if (isMgr && scope === 'self') payload.staffId = filterId || me.staffId;
         if (isMgr && scope === 'store' && filterId) payload.staffId = filterId;
         if (kind === 'buy') return ctx.api('buyToday', payload);
-        var listPayload = { date: ctx.today() };
+        var listPayload = { date: viewDate };
         if (payload.staffId) listPayload.staffId = payload.staffId;
-        // 兩個請求同時送，減少等待時間
-        // 合併成一次連線
-        var listCall = Object.assign({ action: 'listToday' }, listPayload);
-        return ctx.batch([Object.assign({ action: 'todaySummary' }, payload), listCall]).then(function (r) {
+        var calls = [Object.assign({ action: 'todaySummary' }, payload), Object.assign({ action: 'listToday' }, listPayload)];
+        if (isMgr && scope === 'store' && !filterId) {
+          calls.push({ action: 'buyToday', date: viewDate });
+        }
+        return ctx.batch(calls).then(function (r) {
           if (r[0] instanceof Error) throw r[0];
           if (r[1] instanceof Error) throw r[1];
           return r;
         });
+      }
+
+      function journalButtonLabel() {
+        return note ? '更新工作日誌' : '提交今日工作日誌';
       }
 
       async function saveNote() {
@@ -123,7 +252,7 @@
         text = text.trim();
         var banner = document.getElementById('note-err');
         if (!text) {
-          banner.textContent = '請填寫今日心得。';
+          banner.textContent = '請填寫工作日誌。';
           banner.classList.remove('is-hidden');
           return;
         }
@@ -132,18 +261,19 @@
         btn.disabled = true;
         btn.textContent = '儲存中…';
         try {
-          var rec = await ctx.api('saveDailyNote', { date: ctx.today(), note: text });
+          var rec = await ctx.api('saveDailyNote', { date: viewDate, note: text });
           note = rec.note;
           noteDirty = false;
-          ctx.toast(rec.updated ? '今日心得已更新' : '今日心得已儲存');
+          ctx.toast(rec.updated ? '工作日誌已更新' : '工作日誌已提交');
           if (summary) summary.dailyNote = rec.note;
           try { await SD.postDailyNoteToChat(rec); } catch (chatErr) { console.warn(chatErr); }
+          await refresh();
         } catch (err) {
           banner.textContent = err.message || '儲存失敗';
           banner.classList.remove('is-hidden');
         } finally {
           btn.disabled = false;
-          btn.textContent = '儲存心得';
+          btn.textContent = journalButtonLabel();
         }
       }
 
@@ -153,8 +283,43 @@
         window.scrollTo(0, 0);
       }
 
+      function inboxCounts() {
+        var notes = (summary && summary.dailyNotes) || [];
+        var pendingNotes = notes.filter(pendingJournal).length;
+        var pendingVisits = visits.filter(pendingRemark).length;
+        var recs = (kind === 'buy' ? (buyData && buyData.records) : (buyInbox && buyInbox.records)) || [];
+        var pendingBuys = recs.filter(pendingRemark).length;
+        return { pendingNotes: pendingNotes, pendingRemarks: pendingVisits + pendingBuys };
+      }
+
+      function inboxBar() {
+        if (!isMgr || scope !== 'store') return null;
+        var c = inboxCounts();
+        return el('div', { class: 'inbox-bar' },
+          el('div', { class: 'inbox-sum', text: '待回覆日誌 ' + c.pendingNotes + ' 則・待回覆備註 ' + c.pendingRemarks + ' 筆' }),
+          el('div', { class: 'inbox-filters' },
+            el('button', { class: 'chip' + (filterMode === '' ? ' is-on' : ''), type: 'button', text: '全部', onclick: function () { filterMode = ''; renderKeepFocus(); } }),
+            el('button', { class: 'chip' + (filterMode === 'notes' ? ' is-on' : ''), type: 'button', text: '只看有備註', onclick: function () { filterMode = 'notes'; renderKeepFocus(); } }),
+            el('button', { class: 'chip' + (filterMode === 'pending' ? ' is-on' : ''), type: 'button', text: '只看待回覆', onclick: function () { filterMode = 'pending'; renderKeepFocus(); } })
+          )
+        );
+      }
+
+      function isHighlight(kindName, rec) {
+        if (kindName === 'visit') return deepFocus === 'visit' && rec.visitId === deepId;
+        if (kindName === 'buy') return deepFocus === 'buy' && rec.buyId === deepId;
+        if (kindName === 'note') return deepFocus === 'note' && rec.staffId === (deepStaff || rec.staffId);
+        return false;
+      }
+
+      function buyCardOpts(b) {
+        return Object.assign({ highlight: isHighlight('buy', b) }, replyHandlers());
+      }
+
       function renderBuy(headExtra, showStaff) {
         var kids = headExtra.slice();
+        var bar = inboxBar();
+        if (bar) kids.push(bar);
         if (buyUpdating) {
           kids.push(SD.updatingCard());
         } else if (!buyData) {
@@ -169,13 +334,13 @@
           kids.push(el('div', { class: 'card' }, bars(c.follow)));
           kids.push(el('div', { class: 'section-title', text: '客戶來源' }));
           kids.push(el('div', { class: 'card' }, bars(SD.mergeSourceCounts(buyData.sourceCounts))));
-          var fu = buyData.followUps || [];
+          var fu = (buyData.followUps || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
           kids.push(el('div', { class: 'section-title' }, el('span', { text: '今日待跟進' }), el('span', { class: 'count', text: fu.length + ' 筆' })));
-          kids.push(fu.length ? fu.map(function (b) { return SD.buyCard(b, null, showStaff); }) : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }));
-          var recs = buyData.records || [];
+          kids.push(fu.length ? fu.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }) : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }));
+          var recs = (buyData.records || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
           kids.push(el('div', { class: 'section-title' }, el('span', { text: '今日收車列表' }), el('span', { class: 'count', text: recs.length + ' 筆' })));
-          kids.push(recs.length ? recs.map(function (b) { return SD.buyCard(b, null, showStaff); }) : el('div', { class: 'empty', text: '今天還沒有收車紀錄。' }));
-          kids.push(el('p', { class: 'hint', style: { marginTop: '16px' }, text: '今日心得在「賣車」分頁填寫。' }));
+          kids.push(recs.length ? recs.map(function (b) { return SD.buyCard(b, null, showStaff, buyCardOpts(b)); }) : el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的收車紀錄。' : '今天還沒有收車紀錄。' }));
+          kids.push(el('p', { class: 'hint', style: { marginTop: '16px' }, text: '工作日誌在「賣車」分頁填寫。' }));
         }
         SD.setApp([
           SD.topbar(me),
@@ -205,7 +370,7 @@
         var showStaff = isMgr && !(scope === 'self' && (filterId === me.staffId || !filterId));
         if (isMgr && scope === 'store' && !filterId) showStaff = true;
 
-        if (kind === 'buy') { renderBuy(headExtra, showStaff); return; }
+        if (kind === 'buy') { renderBuy(headExtra, showStaff); afterRender(); return; }
 
         if (!summary) {
           SD.setApp([
@@ -217,7 +382,11 @@
         }
 
         var cnt = countsOf(summary);
-        var kids = headExtra.concat(loading ? [SD.loadingNote('更新中…')] : []).concat([
+        var rh = replyHandlers();
+        var kids = headExtra.concat(loading ? [SD.loadingNote('更新中…')] : []);
+        var bar = inboxBar();
+        if (bar) kids.push(bar);
+        kids = kids.concat([
           el('div', { class: 'stats-4' },
             stat('帶看', summary.visitCount), stat('下訂', cnt.order), stat('成交', cnt.deal), stat('退訂', cnt.cancel)
           ),
@@ -225,20 +394,26 @@
           el('div', { class: 'section-title', text: '追蹤狀態' }),
           el('div', { class: 'card' }, bars(cnt.follow)),
           el('div', { class: 'section-title', text: '客戶來源' }),
-          el('div', { class: 'card' }, bars(SD.mergeSourceCounts(summary.sourceCounts))),
-          el('div', { class: 'section-title' },
-            el('span', { text: '今日待跟進' }),
-            el('span', { class: 'count', text: (summary.followUps || []).length + ' 筆' })
-          ),
-          (summary.followUps && summary.followUps.length)
-            ? summary.followUps.map(function (v) { return visitCard(v, showStaff); })
-            : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }),
-          el('div', { class: 'section-title' },
-            el('span', { text: '今日看車列表' }),
-            el('span', { class: 'count', text: visits.length + ' 筆' })
-          ),
-          visits.length ? visits.map(function (v) { return visitCard(v, showStaff); }) : el('div', { class: 'empty', text: '今天還沒有看車紀錄。' })
+          el('div', { class: 'card' }, bars(SD.mergeSourceCounts(summary.sourceCounts)))
         ]);
+
+        var fu = (summary.followUps || []).filter(function (v) { return cardPassesFilter(filterMode, v, 'visit'); });
+        kids.push(el('div', { class: 'section-title' },
+          el('span', { text: '今日待跟進' }),
+          el('span', { class: 'count', text: fu.length + ' 筆' })
+        ));
+        kids.push(fu.length
+          ? fu.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); })
+          : el('div', { class: 'empty', text: '今天沒有到期的下次聯絡。' }));
+
+        var vis = visits.filter(function (v) { return cardPassesFilter(filterMode, v, 'visit'); });
+        kids.push(el('div', { class: 'section-title' },
+          el('span', { text: '今日看車列表' }),
+          el('span', { class: 'count', text: vis.length + ' 筆' })
+        ));
+        kids.push(vis.length
+          ? vis.map(function (v) { return visitCard(v, showStaff, Object.assign({ highlight: isHighlight('visit', v) }, rh)); })
+          : el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的看車紀錄。' : '今天還沒有看車紀錄。' }));
 
         if (isMgr && scope === 'store' && !filterId) {
           var un = summary.unreported || [];
@@ -246,50 +421,84 @@
           kids.push(un.length
             ? el('div', { class: 'unreported' }, un.map(function (s) { return el('span', { class: 'pill', text: s.name + '（' + s.staffId + '）' }); }))
             : el('div', { class: 'empty', text: '所有業務都已回報。' }));
-          var notes = summary.dailyNotes || [];
-          kids.push(el('div', { class: 'section-title', text: '今日心得' }));
+          var notes = (summary.dailyNotes || []).filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); });
+          kids.push(el('div', { class: 'section-title', text: '每日工作日誌' }));
           if (notes.length) {
             notes.forEach(function (n) {
-              kids.push(el('div', { class: 'card note-card' },
-                el('div', {},
-                  el('span', { class: 'note-who', text: n.staffName }),
-                  el('span', { class: 'note-time', text: String(n.createdAt || '').slice(11, 16) })
-                ),
-                el('div', { class: 'note-text', text: n.note })
-              ));
+              kids.push(journalCard(n, Object.assign({ highlight: isHighlight('note', n) }, rh)));
             });
           } else {
-            kids.push(el('div', { class: 'empty', text: '還沒有人提交今日心得。' }));
+            kids.push(el('div', { class: 'empty', text: filterMode ? '沒有符合篩選的工作日誌。' : '還沒有人提交工作日誌。' }));
           }
+        } else if (isMgr && scope === 'store' && filterId && summary.dailyNoteMeta) {
+          kids.push(el('div', { class: 'section-title', text: '每日工作日誌' }));
+          kids.push(journalCard(summary.dailyNoteMeta, Object.assign({ highlight: isHighlight('note', summary.dailyNoteMeta) }, rh)));
         }
 
-        var canWriteNote = !isMgr || scope === 'self' || (filterId && filterId === me.staffId) || (scope === 'store' && !filterId);
         if (!isMgr || scope === 'self' || (filterId === me.staffId) || (isMgr && scope === 'store' && !filterId)) {
-          /* 主管在全店檢視時仍可寫自己的心得 */
-          kids.push(el('div', { class: 'section-title', text: isMgr && scope === 'store' && !filterId ? '我的今日心得' : '今日心得' }));
+          /* 主管在全店檢視時仍可寫自己的工作日誌 */
+          var myMeta = summary.dailyNoteMeta;
+          if (!myMeta && isMgr && scope === 'store' && summary.dailyNotes) {
+            myMeta = (summary.dailyNotes || []).filter(function (n) { return n.staffId === me.staffId; })[0] || null;
+          }
+          kids.push(el('div', { class: 'section-title', text: isMgr && scope === 'store' && !filterId ? '我的每日工作日誌' : '每日工作日誌' }));
+          kids.push(el('p', { class: 'check-hint', text: '選填，不強制' }));
+          if (myMeta && String(myMeta.managerReply || '').trim()) {
+            kids.push(SD.replyThread(myMeta));
+          }
           kids.push(el('div', { class: 'card' },
             el('textarea', { class: 'textarea', id: 'daily-note', maxlength: '2000', placeholder: '今天的狀況、待跟進重點…', oninput: function (e) { note = e.target.value; noteDirty = true; } }, note || ''),
             el('div', { class: 'banner is-hidden', id: 'note-err', style: { marginTop: '12px' } }),
-            el('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'save-note', style: { marginTop: '12px' }, text: '儲存心得', onclick: saveNote })
+            el('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'save-note', style: { marginTop: '12px' }, text: journalButtonLabel(), onclick: saveNote })
           ));
         }
 
         SD.setApp([
           SD.topbar(me),
-          SD.pageHead('今日總結', 'Today', SD.ICO.cal),
+          SD.pageHead(isMgr && scope === 'store' && !filterId ? '今日總結（全店）' : '今日總結', 'Today', SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
         ]);
+        afterRender();
+      }
+
+      function afterRender() {
+        if (loading) return;
+        if (deepApplied || !deepFocus) return;
+        var sel = '';
+        if (deepFocus === 'visit' && deepId) sel = '#focus-visit-' + CSS.escape(deepId);
+        else if (deepFocus === 'buy' && deepId) sel = '#focus-buy-' + CSS.escape(deepId);
+        else if (deepFocus === 'note') sel = '#focus-note-' + CSS.escape(deepStaff || '');
+        if (!sel) { deepApplied = true; return; }
+        var node = document.querySelector(sel);
+        if (!node) return;
+        deepApplied = true;
+        node.classList.add('is-focus');
+        try { node.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { node.scrollIntoView(); }
+        if (isMgr && !replyOpen) {
+          if (deepFocus === 'visit') replyOpen = { kind: 'visit', id: deepId };
+          else if (deepFocus === 'buy') replyOpen = { kind: 'buy', id: deepId };
+          else if (deepFocus === 'note') replyOpen = { kind: 'note', id: deepStaff, date: viewDate };
+          if (replyOpen) {
+            setTimeout(function () { renderKeepFocus(); }, 0);
+          }
+        }
       }
 
       function renderKeepFocus() {
         var ae = document.activeElement;
-        var fid = ae && ae.id === 'daily-note' ? 'daily-note' : '';
-        var a = null, b = null;
-        try { if (fid) { a = ae.selectionStart; b = ae.selectionEnd; } } catch (e) {}
+        var fid = ae && (ae.id === 'daily-note' || (ae.id && ae.id.indexOf('reply-') === 0)) ? ae.id : '';
+        var a = null, b = null, val = '';
+        try { if (fid) { a = ae.selectionStart; b = ae.selectionEnd; val = ae.value; } } catch (e) {}
         render();
         if (fid) {
           var n = document.getElementById(fid);
-          if (n) { try { n.focus({ preventScroll: true }); n.setSelectionRange(a, b); } catch (e) {} }
+          if (n) {
+            try {
+              if (val != null && n.value !== val) n.value = val;
+              n.focus({ preventScroll: true });
+              if (a != null) n.setSelectionRange(a, b);
+            } catch (e) {}
+          }
         }
       }
 

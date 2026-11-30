@@ -37,20 +37,25 @@
     return el('span', { class: 'badge badge-' + kind + '-' + value, text: (kind === 'heat' ? '熱度 ' : '') + value });
   }
 
-  function buyCard(b, onEdit, showStaff) {
+  function buyCard(b, onEdit, showStaff, opts) {
+    opts = opts || {};
     var f = SD.flagsOf(b);
+    var hasNote = !!SD.cleanNote(b);
     var edit = onEdit ? el('button', {
       class: 'edit-btn', type: 'button', text: '編輯',
       onclick: function (e) { e.preventDefault(); e.stopPropagation(); onEdit(b); }
     }) : null;
     var prices = [b.askPrice !== '' && b.askPrice != null ? '開價 ' + money(b.askPrice) : '', b.offerPrice !== '' && b.offerPrice != null ? '出價 ' + money(b.offerPrice) : ''].filter(Boolean).join('　');
-    return el('article', { class: 'visit' },
+    var topRight = [];
+    if (hasNote) topRight.push(SD.replyBadge(b, true));
+    if (edit) topRight.push(edit);
+    return el('article', { class: 'visit' + (opts.highlight ? ' is-focus' : ''), id: 'focus-buy-' + b.buyId, 'data-focus': 'buy:' + b.buyId },
       el('div', { class: 'visit-top' },
         el('div', {},
           el('div', { class: 'visit-id', text: b.buyId + (b.createdAt ? '　' + String(b.createdAt).slice(11, 16) : '') }),
           el('div', { class: 'visit-name', text: b.sellerName || '（未填姓名）' })
         ),
-        edit
+        topRight.length ? el('div', { class: 'visit-top-actions' }, topRight) : null
       ),
       el('div', { class: 'visit-meta', text: [showStaff ? b.staffName : '', b.carModel, b.carYear, b.mileage !== '' && b.mileage != null ? b.mileage + ' 萬公里' : '', SD.spareKeyText(b)].filter(Boolean).join(' ｜ ') }),
       prices ? el('div', { class: 'visit-meta', text: prices }) : null,
@@ -61,7 +66,16 @@
         SD.flagList(b).map(function (r) { return badge('result', r); }),
         f.followStatus ? badge('result', f.followStatus) : null
       ),
-      SD.visitNoteBlock(b)
+      SD.managerReplySection(b, {
+        kind: 'buy',
+        isMgr: opts.isMgr,
+        includeNote: true,
+        open: !!(opts.replyOpen && opts.replyOpen.kind === 'buy' && opts.replyOpen.id === b.buyId),
+        inputId: 'reply-buy',
+        onOpen: opts.onOpen,
+        onSubmit: opts.onSubmit,
+        onCancel: opts.onCancel
+      })
     );
   }
   SD.buyCard = buyCard;
