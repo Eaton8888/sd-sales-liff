@@ -565,17 +565,9 @@
     }
     if (action === 'saveDailyNote') {
       var d = payload.date || todayStr();
-      var existing = db.notes.filter(function (n) { return n.date === d && n.staffId === me.staffId; })[0];
-      var savedNote;
-      if (existing) {
-        existing.note = payload.note;
-        savedNote = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: existing.createdAt, updated: true,
-          managerReply: existing.managerReply || '', managerReplyBy: existing.managerReplyBy || '', managerReplyAt: existing.managerReplyAt || '' };
-      } else {
-        var row = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: nowStr(), managerReply: '', managerReplyBy: '', managerReplyAt: '' };
-        db.notes.push(row);
-        savedNote = Object.assign({ updated: false }, row);
-      }
+      var row = { date: d, staffId: me.staffId, staffName: me.name, note: payload.note, createdAt: nowStr(), managerReply: '', managerReplyBy: '', managerReplyAt: '' };
+      db.notes.push(row);
+      var savedNote = Object.assign({ updated: false }, row);
       if (String(payload.note || '').trim()) maybeMockManagerNotify_('note', savedNote, true, '');
       return savedNote;
     }
@@ -591,8 +583,11 @@
         sourceCounts: sm0.sourceCounts,
         followUps: followUps
       };
+      var notesForDate = db.notes.filter(function (n) { return n.date === d2; }).slice().sort(function (a, b) {
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
       if (isManagerRole(me.role) && !fid) {
-        out.dailyNotes = db.notes.filter(function (n) { return n.date === d2; });
+        out.dailyNotes = notesForDate;
         var reported2 = {};
         db.visits.forEach(function (v) { if (v.visitDate === d2) reported2[v.staffId] = true; });
         out.unreported = db.staff.filter(function (s) {
@@ -600,9 +595,11 @@
         }).map(function (s) { return { staffId: s.staffId, name: s.name }; });
       } else {
         var sid = fid || me.staffId;
-        var note = db.notes.filter(function (n) { return n.date === d2 && n.staffId === sid; })[0];
-        out.dailyNote = note ? note.note : '';
-        out.dailyNoteMeta = note || null;
+        var mine = notesForDate.filter(function (n) { return n.staffId === sid; });
+        out.dailyNotes = mine;
+        var latest = mine.length ? mine[0] : null;
+        out.dailyNote = latest ? latest.note : '';
+        out.dailyNoteMeta = latest || null;
       }
       return out;
     }
@@ -614,7 +611,9 @@
       if (action === 'replyDailyNote') {
         var rd = payload.date || todayStr();
         var rs = payload.staffId || '';
-        target = db.notes.filter(function (n) { return n.date === rd && n.staffId === rs; })[0];
+        var wantAt = payload.createdAt || '';
+        var cands = db.notes.filter(function (n) { return n.date === rd && n.staffId === rs; });
+        target = wantAt ? cands.filter(function (n) { return String(n.createdAt || '') === String(wantAt); })[0] : cands[0];
         if (!target) throw apiError('找不到這筆工作日誌。', 'NOT_FOUND');
       } else if (action === 'replyVisitNote') {
         target = db.visits.filter(function (v) { return v.visitId === payload.visitId; })[0];

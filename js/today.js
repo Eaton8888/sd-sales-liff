@@ -11,7 +11,11 @@
     if (replyOpen.kind !== kind) return false;
     if (kind === 'visit') return replyOpen.id === rec.visitId;
     if (kind === 'buy') return replyOpen.id === rec.buyId;
-    if (kind === 'note') return replyOpen.id === rec.staffId && replyOpen.date === rec.date;
+    if (kind === 'note') {
+      if (replyOpen.id !== rec.staffId || replyOpen.date !== rec.date) return false;
+      if (replyOpen.createdAt) return String(replyOpen.createdAt) === String(rec.createdAt || '');
+      return true;
+    }
     return false;
   }
 
@@ -52,9 +56,10 @@
   function journalCard(n, opts) {
     opts = opts || {};
     var has = !!(n && String(n.note || '').trim());
-    var focusId = 'focus-note-' + n.staffId;
+    var focusKey = String(n.staffId || '') + '-' + String(n.createdAt || '').replace(/[\s:]/g, '');
+    var focusId = 'focus-note-' + focusKey;
     var cls = 'card note-card' + (opts.highlight ? ' is-focus' : '');
-    return el('div', { class: cls, id: focusId, 'data-focus': 'note:' + n.staffId },
+    return el('div', { class: cls, id: focusId, 'data-focus': 'note:' + focusKey },
       el('div', { class: 'note-head' },
         el('div', {},
           el('span', { class: 'note-who', text: n.staffName }),
@@ -186,10 +191,7 @@
           (list.unreported || []).forEach(function (s) { map[s.staffId] = s.name; });
           staffOptions = Object.keys(map).sort().map(function (id) { return { staffId: id, name: map[id] }; });
         }
-        if (!noteDirty) {
-          if (summary.dailyNote != null) note = summary.dailyNote;
-          else if (scope === 'self') note = summary.dailyNote || note;
-        }
+        if (!noteDirty) note = '';
       }
 
       function replyHandlers() {
@@ -199,7 +201,7 @@
           onOpen: function (k, rec) {
             if (k === 'visit') replyOpen = { kind: 'visit', id: rec.visitId };
             else if (k === 'buy') replyOpen = { kind: 'buy', id: rec.buyId };
-            else replyOpen = { kind: 'note', id: rec.staffId, date: rec.date };
+            else replyOpen = { kind: 'note', id: rec.staffId, date: rec.date, createdAt: rec.createdAt || '' };
             renderKeepFocus();
           },
           onSubmit: submitReply,
@@ -215,7 +217,7 @@
         var payload = { reply: text };
         if (k === 'visit') payload.visitId = rec.visitId;
         else if (k === 'buy') { action = 'replyBuyNote'; payload.buyId = rec.buyId; }
-        else { action = 'replyDailyNote'; payload.date = rec.date || viewDate; payload.staffId = rec.staffId; }
+        else { action = 'replyDailyNote'; payload.date = rec.date || viewDate; payload.staffId = rec.staffId; payload.createdAt = rec.createdAt || ''; }
         try {
           await ctx.api(action, payload);
           replyOpen = null;
@@ -245,7 +247,7 @@
       }
 
       function journalButtonLabel() {
-        return note ? '更新工作日誌' : '提交今日工作日誌';
+        return '新增一筆工作日誌';
       }
 
       async function saveNote() {
@@ -265,8 +267,9 @@
           var rec = await ctx.api('saveDailyNote', { date: viewDate, note: text });
           note = rec.note;
           noteDirty = false;
-          ctx.toast(rec.updated ? '工作日誌已更新' : '工作日誌已提交');
-          if (summary) summary.dailyNote = rec.note;
+          ctx.toast('工作日誌已提交');
+          note = '';
+          if (summary) summary.dailyNote = '';
           try { await SD.postDailyNoteToChat(rec); } catch (chatErr) { console.warn(chatErr); }
           await refresh();
         } catch (err) {
@@ -338,22 +341,25 @@
       }
 
       function journalNotes() {
-        if (!(isMgr && scope === 'store')) return { all: [], visible: [] };
-        if (!filterId) {
-          var all = (summary && summary.dailyNotes) || [];
-          return { all: all, visible: all.filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); }) };
+        var all = (summary && summary.dailyNotes) || [];
+        if (!all.length && summary && summary.dailyNoteMeta && String(summary.dailyNoteMeta.note || '').trim()) {
+          all = [summary.dailyNoteMeta];
         }
-        if (summary && summary.dailyNoteMeta && String(summary.dailyNoteMeta.note || '').trim()) {
-          var one = [summary.dailyNoteMeta];
-          return { all: one, visible: one.filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); }) };
+        if (!(isMgr && scope === 'store' && !filterId)) {
+          var sid = filterId || me.staffId;
+          all = all.filter(function (n) { return n && n.staffId === sid; });
         }
-        return { all: [], visible: [] };
+        return { all: all, visible: all.filter(function (n) { return cardPassesFilter(filterMode, n, 'note'); }) };
       }
 
             function isHighlight(kindName, rec) {
         if (kindName === 'visit') return deepFocus === 'visit' && rec.visitId === deepId;
         if (kindName === 'buy') return deepFocus === 'buy' && rec.buyId === deepId;
-        if (kindName === 'note') return deepFocus === 'note' && rec.staffId === (deepStaff || rec.staffId);
+        if (kindName === 'note') {
+          if (deepFocus !== 'note' || rec.staffId !== (deepStaff || rec.staffId)) return false;
+          if (deepId) return String(rec.createdAt || '') === String(deepId);
+          return true;
+        }
         return false;
       }
 
@@ -467,17 +473,10 @@
 
         if (!isMgr || scope === 'self' || (filterId === me.staffId) || (isMgr && scope === 'store' && !filterId)) {
           /* 主管在全店檢視時仍可寫自己的工作日誌 */
-          var myMeta = summary.dailyNoteMeta;
-          if (!myMeta && isMgr && scope === 'store' && summary.dailyNotes) {
-            myMeta = (summary.dailyNotes || []).filter(function (n) { return n.staffId === me.staffId; })[0] || null;
-          }
           kids.push(el('div', { class: 'section-title', text: isMgr && scope === 'store' && !filterId ? '我的每日工作日誌' : '每日工作日誌' }));
-          kids.push(el('p', { class: 'check-hint', text: '選填，不強制' }));
-          if (myMeta && String(myMeta.managerReply || '').trim()) {
-            kids.push(SD.replyThread(myMeta));
-          }
-          kids.push(el('div', { class: 'card' },
-            el('textarea', { class: 'textarea', id: 'daily-note', maxlength: '2000', placeholder: '今天的狀況、待跟進重點…', oninput: function (e) { note = e.target.value; noteDirty = true; } }, note || ''),
+          kids.push(el('p', { class: 'check-hint', text: '選填，不強制；今天已填過也可以再新增一筆。已送出的日誌在上方列表。' }));
+          kids.push(el('div', { class: 'card', id: 'daily-note-card' },
+            el('textarea', { class: 'textarea', id: 'daily-note', maxlength: '2000', placeholder: '今天的狀況、待跟進重點…（新增一筆）', oninput: function (e) { note = e.target.value; noteDirty = true; } }, note || ''),
             el('div', { class: 'banner is-hidden', id: 'note-err', style: { marginTop: '12px' } }),
             el('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'save-note', style: { marginTop: '12px' }, text: journalButtonLabel(), onclick: saveNote })
           ));
@@ -500,11 +499,22 @@
             try { feed.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { feed.scrollIntoView(); }
           }
         }
+        if (SD.qp('compose') === '1' && !loading) {
+          var box = document.getElementById('daily-note-card') || document.getElementById('daily-note');
+          if (box) {
+            try { box.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { box.scrollIntoView(); }
+            var ta = document.getElementById('daily-note');
+            if (ta && ta.focus) try { ta.focus(); } catch (e2) {}
+          }
+        }
         if (deepApplied || !deepFocus) return;
         var sel = '';
         if (deepFocus === 'visit' && deepId) sel = '#focus-visit-' + CSS.escape(deepId);
         else if (deepFocus === 'buy' && deepId) sel = '#focus-buy-' + CSS.escape(deepId);
-        else if (deepFocus === 'note') sel = '#focus-note-' + CSS.escape(deepStaff || '');
+        else if (deepFocus === 'note') {
+          var nk = String(deepStaff || '') + (deepId ? '-' + String(deepId).replace(/[\s:]/g, '') : '');
+          sel = nk ? '#focus-note-' + CSS.escape(nk) : '';
+        }
         if (!sel) { deepApplied = true; return; }
         var node = document.querySelector(sel);
         if (!node) return;
