@@ -102,6 +102,7 @@
       var options = { '客戶來源': [], '客戶熱度': [], '結果': [] };
       var form = emptyForm(ctx.today());
       var editing = null;
+      var pendingReq = null; // v7.5：這筆新增的送出識別碼；網路失敗重按沿用，成功後清掉
       var tab = 'mine';
       var filterId = '';
       var myVisits = [];
@@ -253,8 +254,12 @@
         try {
           var rec;
           var wasEdit = !!editing;
-          if (editing) rec = await ctx.api('updateVisit', Object.assign({ visitId: editing }, payload));
-          else rec = await ctx.api('createVisit', payload);
+          if (editing) rec = await ctx.api('updateVisit', Object.assign({ visitId: editing, receipt: SD.chatReceiptLikely() ? 'chat' : '' }, payload));
+          else {
+            if (!pendingReq) pendingReq = SD.newRequestId();
+            rec = await ctx.api('createVisit', Object.assign({}, payload, SD.submitMeta(pendingReq)));
+          }
+          pendingReq = null;
           successId = rec.visitId;
           editing = null;
           form = emptyForm(ctx.today());

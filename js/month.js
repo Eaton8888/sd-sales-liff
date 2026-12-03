@@ -59,6 +59,29 @@
     );
   }
 
+  /* v7.5：點進某位業務（或業務看自己）時，列出該月逐筆看車／收車回報 */
+  function mdOf(s) { var p = String(s || '').split('-'); return p.length < 3 ? (s || '') : Number(p[1]) + '/' + Number(p[2]); }
+  function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function detailRow(r, kind) {
+    var isBuy = kind === 'buy';
+    var date = isBuy ? r.buyDate : r.visitDate;
+    var who = isBuy ? (r.sellerName || '（未填賣方）') : (r.customerName || '（未填稱呼）');
+    var car = isBuy ? [r.carModel, r.carYear].filter(Boolean).join(' ') : r.carModel;
+    var f = SD.flagsOf(r);
+    var tags = SD.flagList(r);
+    if (f.followStatus) tags = tags.concat([f.followStatus]);
+    var note = SD.cleanNote(r);
+    return el('div', { class: 'detail-row' },
+      el('div', { class: 'detail-date', text: mdOf(date) }),
+      el('div', { class: 'detail-main' },
+        el('div', { class: 'detail-who' }, el('span', { text: who }), r.heat ? el('span', { class: 'badge badge-heat-' + r.heat, text: r.heat }) : null),
+        el('div', { class: 'detail-meta', text: [car, SD.sourceDisplay(r)].filter(Boolean).join(' ｜ ') }),
+        tags.length ? el('div', { class: 'detail-tags' }, tags.map(function (t) { return el('span', { class: 'badge badge-result-' + t, text: t }); })) : null,
+        note ? el('div', { class: 'detail-note', text: clip(note, 70) }) : null
+      )
+    );
+  }
+
   SD.start({
     page: 'month',
     liffId: (window.SD_CONFIG || {}).liffIds.month,
@@ -78,6 +101,49 @@
 
       var loading = false;
       var seq = 0;
+      var detail = null;      // 逐筆明細（listVisitsRange／listBuysRange）
+      var detailKey = '';
+      var detailErr = null;
+      var detailSeq = 0;
+
+      async function loadDetail() {
+        if (!data || data.scope !== 'self') return;
+        var my = ++detailSeq;
+        var forKind = kind;
+        var key = (forKind === 'buy' ? 'buyrange_' : 'visitrange_') + month + '_' + (data.staffId || '');
+        if (detailKey !== key) { detail = ctx.cacheGet(key); detailKey = key; }
+        detailErr = null;
+        render();
+        var payload = { month: month };
+        if (isMgr && data.staffId) payload.staffId = data.staffId;
+        try {
+          var fresh = await ctx.api(forKind === 'buy' ? 'listBuysRange' : 'listVisitsRange', payload);
+          ctx.cacheSet(key, fresh);
+          if (my !== detailSeq) return;
+          detail = fresh;
+          render();
+        } catch (err) {
+          if (my !== detailSeq) return;
+          detailErr = err;
+          render();
+        }
+      }
+
+      function detailSection() {
+        var label = kind === 'buy' ? '收車' : '看車';
+        var head = el('div', { class: 'section-title' },
+          el('span', { text: '逐筆' + label + '回報' }),
+          detail && detail.counts ? el('span', { class: 'count', text: detail.counts.count + ' 筆' }) : null
+        );
+        if (detailErr && !detail) {
+          var txt = SD.isUpdatingError(detailErr) ? '逐筆明細需要後端更新（v7.5）後才看得到。' : ('無法載入逐筆明細：' + (detailErr.message || '請稍後再試'));
+          return [head, el('div', { class: 'empty', text: txt })];
+        }
+        if (!detail) return [head, SD.loadingNote('讀取中…')];
+        var recs = detail.records || [];
+        if (!recs.length) return [head, el('div', { class: 'empty', text: '這個月沒有' + label + '回報。' })];
+        return [head, el('div', { class: 'card detail-list' }, recs.map(function (r) { return detailRow(r, kind); }))];
+      }
 
       function prevDisabled() { return false; }
       function nextDisabled() { return month >= maxMonth; }
@@ -148,6 +214,10 @@
           el('div', { class: 'visit-meta', text: '成交率 ' + SD.pct(prev.dealRate) + '　下訂率 ' + SD.pct(prev.orderRate) })
         ));
 
+        if (data.scope === 'self') {
+          kids = kids.concat(detailSection());
+        }
+
         if (isMgr && data.scope === 'store' && data.staffTable) {
           kids.push(el('div', { class: 'section-title', text: '各業務成績' }));
           var rows = data.staffTable.filter(function (row) {
@@ -205,6 +275,7 @@
         var forKind = kind;
         var name = (forKind === 'buy' ? 'buymonth_' : 'month_') + month + '_' + (staffId || '');
         data = ctx.cacheGet(name);
+        detail = null; detailKey = ''; detailErr = null; detailSeq++;
         updating = false;
         loading = true;
         render();
@@ -215,6 +286,7 @@
           data = fresh;
           loading = false;
           render();
+          if (data && data.scope === 'self') loadDetail();
         } catch (err) {
           if (my !== seq) return;
           loading = false;

@@ -86,6 +86,7 @@
       var isMgr = SD.isManagerRole(me.role);
       var form = emptyBuy(ctx.today());
       var editing = null;
+      var pendingReq = null; // v7.5：送出識別碼（重按沿用，成功後清掉）
       var records = [];
       var loaded = false;
       var loading = false;
@@ -170,9 +171,11 @@
         };
         try {
           var wasEdit = !!editing;
+          if (!editing && !pendingReq) pendingReq = SD.newRequestId();
           var rec = editing
-            ? await ctx.api('updateBuy', Object.assign({ buyId: editing }, payload))
-            : await ctx.api('createBuy', payload);
+            ? await ctx.api('updateBuy', Object.assign({ buyId: editing, receipt: SD.chatReceiptLikely() ? 'chat' : '' }, payload))
+            : await ctx.api('createBuy', Object.assign({}, payload, SD.submitMeta(pendingReq)));
+          pendingReq = null;
           successId = rec.buyId;
           editing = null;
           form = emptyBuy(ctx.today());

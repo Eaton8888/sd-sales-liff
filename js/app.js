@@ -457,12 +457,22 @@
     if (params.get('disabled') === '1') {
       throw apiError('此帳號已停用，請聯絡主管。', 'DISABLED');
     }
-    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || action === 'listMyShifts' || action === 'listShiftsByDate' || /Buy$|^buy/.test(action))) {
+    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || action === 'listMyShifts' || action === 'listShiftsByDate' || action === 'listVisitsRange' || action === 'listBuysRange' || /Buy$|^buy/.test(action))) {
       throw apiError('未知的操作。', 'UNKNOWN_ACTION'); // 模擬尚未重新部署的舊後端
     }
     var db = store();
     var me0 = currentMockStaff();
     var me = Object.assign({}, me0, { status: '啟用' });
+
+    // v7.5 模擬：同一 requestId 重複送出回傳既有紀錄（duplicate: true），不新增
+    if ((action === 'createVisit' || action === 'createBuy' || action === 'saveDailyNote') && payload.requestId) {
+      db.reqs = db.reqs || {};
+      var rqKey = action + ':' + me.staffId + ':' + payload.requestId;
+      if (db.reqs[rqKey]) return Object.assign({}, db.reqs[rqKey], { duplicate: true });
+      var made = mockApi(action, Object.assign({}, payload, { requestId: '' }), idToken);
+      db.reqs[rqKey] = made;
+      return made;
+    }
 
     if (action === 'me') {
       if (params.get('pending') === '1' || me0._pending) throw apiError('已送出申請（' + (me0._pendingName || me.name) + '），等待主管啟用。', 'PENDING');
@@ -631,6 +641,44 @@
         out.dailyNoteMeta = latest || null;
       }
       return out;
+    }
+    if (action === 'listVisitsRange' || action === 'listBuysRange') {
+      // 模擬 v7.5：依月份或區間（最長 62 天）列逐筆紀錄；業務只看自己
+      var rIsBuy = action === 'listBuysRange';
+      var rMonth = String(payload.month || '').trim();
+      var rFrom = String(payload.fromDate || '').trim(), rTo = String(payload.toDate || '').trim();
+      if (rMonth) {
+        if (!/^\d{4}-\d{2}$/.test(rMonth)) throw apiError('月份格式須為 YYYY-MM。', 'VALIDATION');
+        var rp = rMonth.split('-');
+        rFrom = rMonth + '-01';
+        rTo = rMonth + '-' + ('0' + new Date(Date.UTC(+rp[0], +rp[1], 0)).getUTCDate()).slice(-2);
+      } else if (!rFrom && !rTo) {
+        rFrom = todayStr().slice(0, 8) + '01'; rTo = todayStr();
+      } else {
+        if (!rFrom || !rTo) throw apiError('請填寫起訖日期。', 'VALIDATION');
+        if (rFrom > rTo) throw apiError('起始日期不可晚於結束日期。', 'VALIDATION');
+        if (daysInclusive(rFrom, rTo) > 62) throw apiError('查詢區間最長 62 天。', 'VALIDATION');
+      }
+      var rSid = String(payload.staffId || '').trim();
+      if (!isManagerRole(me.role)) {
+        if (rSid && rSid !== me.staffId) throw apiError('只能查看自己的紀錄。', 'FORBIDDEN');
+        rSid = me.staffId;
+      }
+      var rKey = rIsBuy ? 'buyDate' : 'visitDate';
+      var rRecs = (rIsBuy ? db.buys : db.visits).filter(function (x) {
+        return x[rKey] && x[rKey] >= rFrom && x[rKey] <= rTo && (!rSid || x.staffId === rSid);
+      }).slice().sort(function (a, b) {
+        if (a[rKey] !== b[rKey]) return a[rKey] < b[rKey] ? 1 : -1;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+      var rCounts = { count: rRecs.length, orderCount: 0, dealCount: 0, cancelCount: 0 };
+      rRecs.forEach(function (x) { var f = flagsOf(x); if (f.ordered) rCounts.orderCount++; if (f.dealt) rCounts.dealCount++; if (f.cancelled) rCounts.cancelCount++; });
+      var rStaff = rSid ? db.staff.filter(function (x) { return x.staffId === rSid; })[0] : null;
+      return {
+        kind: rIsBuy ? 'buy' : 'visit', fromDate: rFrom, toDate: rTo, month: rMonth, scope: rSid ? 'self' : 'store',
+        staffId: rSid, staffName: rStaff ? rStaff.name : (rSid === me.staffId ? me.name : ''), counts: rCounts,
+        records: rRecs.map(function (x) { return Object.assign({}, x); })
+      };
     }
     if (action === 'listMyShifts' || action === 'listShiftsByDate') {
       // 模擬班表：全部是虛構資料（依日期規律輪替），?noshift=1 模擬班表尚無資料
@@ -900,8 +948,15 @@
 
   async function api(action, payload) {
     if (MOCK) {
+      (global.__sdCalls = global.__sdCalls || []).push({ action: action, payload: JSON.parse(JSON.stringify(payload || {})) }); // 測試用
       await new Promise(function (r) { setTimeout(r, MOCK_DELAY); });
-      var mr = mockApi(action, payload || {}, idToken); persistMockStore(); return mr;
+      var mr = mockApi(action, payload || {}, idToken); persistMockStore();
+      // ?lostreply=1：模擬「後端已存好但回應沒收到」一次（測重按不重複）
+      if (params.get('lostreply') === '1' && /^(createVisit|createBuy|saveDailyNote)$/.test(action) && !global.__sdLost) {
+        global.__sdLost = true;
+        throw apiError('網路不穩，請再按一次。', 'NETWORK');
+      }
+      return mr;
     }
     await liffReady;
     return realApi(action, payload, idToken);
@@ -1966,6 +2021,38 @@
     };
   }
 
+  /** v7.5：送出識別碼（同一筆重試沿用同一個，後端用來擋重複新增）。 */
+  function newRequestId() {
+    var rnd = '';
+    try {
+      var a = new Uint8Array(9);
+      global.crypto.getRandomValues(a);
+      for (var i = 0; i < a.length; i++) rnd += ('0' + a[i].toString(16)).slice(-2);
+    } catch (e) {
+      rnd = Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2);
+    }
+    return 'r' + Date.now().toString(36) + '-' + rnd.slice(0, 18);
+  }
+
+  /** v7.5：這次送出後會在聊天室留紀錄卡嗎？是 → 後端就不再 Push「已收到你的回報」（避免重複確認）。
+   *  模擬模式視為會留卡。不確定（例如外部瀏覽器）時回傳 false，後端照舊推播。 */
+  function chatReceiptLikely() {
+    if (MOCK) return true;
+    try {
+      var l = global.liff;
+      if (!l || typeof l.isInClient !== 'function' || !l.isInClient()) return false;
+      if (typeof l.sendMessages !== 'function') return false;
+      var c = typeof l.getContext === 'function' ? (l.getContext() || {}) : {};
+      return !!CHAT_CTX_OK[c.type || ''];
+    } catch (e) { return false; }
+  }
+  /** 給 createVisit／createBuy／saveDailyNote 的共用欄位 */
+  function submitMeta(requestId) {
+    var o = { requestId: requestId };
+    if (chatReceiptLikely()) o.receipt = 'chat';
+    return o;
+  }
+
   function stockLiffUrl() {
     var id = (cfg.liffIds || {}).report;
     return id ? 'https://liff.line.me/' + id + '?view=stock' : '';
@@ -2406,6 +2493,9 @@
     sendFlexToChat: sendFlexToChat,
     shareFlex: shareFlex,
     stockLiffUrl: stockLiffUrl,
+    newRequestId: newRequestId,
+    chatReceiptLikely: chatReceiptLikely,
+    submitMeta: submitMeta,
     HEAT_INFO: HEAT_INFO,
     splitSourceNote: splitSourceNote,
     joinSourceNote: joinSourceNote,
