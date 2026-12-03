@@ -93,10 +93,11 @@
     };
   }
 
-  SD.start({
-    page: 'report',
-    liffId: (window.SD_CONFIG || {}).liffIds.report,
-    onReady: async function (ctx) {
+  /* v8：改成「畫在指定容器」的模組。舊頁面照舊由 SD.start 呼叫；工作台（/app/）用 SD.ReportPage.mount(ctx, opts)，
+   * ctx.setApp 會把畫面畫進工作台自己的容器。 */
+  async function mountReportPage(ctx, mopts) {
+      mopts = mopts || {};
+      var setApp = ctx.setApp || SD.setApp;
       var me = ctx.me;
       var isMgr = SD.isManagerRole(me.role);
       var options = { '客戶來源': [], '客戶熱度': [], '結果': [] };
@@ -115,6 +116,7 @@
       // 圖文選單「買車」分頁的「回報收車」：?view=buy
       var qView = SD.qp('view');
       var view = qView === 'stock' ? 'stock' : (qView === 'buy' || SD.qp('mode') === 'buy') ? 'buy' : 'report';
+      if (mopts.view === 'report' || mopts.view === 'buy' || mopts.view === 'stock') view = mopts.view; // 工作台 #report／#buy／#stock
       var manualCar = false;
       var renderQueued = false;
       function queueRender() {
@@ -129,6 +131,7 @@
           view = 'report';
           tab = 'mine';
           render();
+          if (typeof mopts.onViewChange === 'function') mopts.onViewChange('report');
           var f = document.getElementById('visit-form');
           if (f) f.scrollIntoView({ block: 'start' });
         }
@@ -138,6 +141,17 @@
         options: function () { return { '客戶來源': opt('客戶來源'), '收車熱度': opt('收車熱度'), '追蹤狀態': opt('追蹤狀態'), '備鑰': opt('備鑰') }; }
       });
       if (view === 'buy') buy.load();
+      /** 工作台：切到某個分頁（不重新載入），並在分頁內按鈕切換時通知外層更新網址 */
+      function goView(v) {
+        if (v === view) return;
+        view = v;
+        if (v === 'buy') buy.load();
+        if (v === 'stock') stock.load();
+        render();
+        window.scrollTo(0, 0);
+        if (typeof mopts.onViewChange === 'function') mopts.onViewChange(v);
+      }
+      if (typeof mopts.expose === 'function') mopts.expose({ setView: function (v) { if (v !== view) { view = v; if (v === 'buy') buy.load(); if (v === 'stock') stock.load(); render(); } } });
       function pickCar(car) {
         form.carModel = stock.carModelText(car);
         form.carPlate = car.plate || '';
@@ -419,9 +433,9 @@
 
       function viewTabs() {
         return el('div', { class: 'tabs view-tabs' },
-          el('button', { class: 'tab tab-sell' + (view === 'report' ? ' is-on' : ''), type: 'button', text: '回報看車', onclick: function () { if (view !== 'report') { view = 'report'; render(); window.scrollTo(0, 0); } } }),
-          el('button', { class: 'tab tab-buy' + (view === 'buy' ? ' is-on' : ''), type: 'button', text: '回報收車', onclick: function () { if (view !== 'buy') { view = 'buy'; buy.load(); render(); window.scrollTo(0, 0); } } }),
-          el('button', { class: 'tab' + (view === 'stock' ? ' is-on' : ''), type: 'button', text: '🚗 查在庫車', onclick: function () { if (view !== 'stock') { view = 'stock'; stock.load(); render(); window.scrollTo(0, 0); } } })
+          el('button', { class: 'tab tab-sell' + (view === 'report' ? ' is-on' : ''), type: 'button', text: '回報看車', onclick: function () { goView('report'); } }),
+          el('button', { class: 'tab tab-buy' + (view === 'buy' ? ' is-on' : ''), type: 'button', text: '回報收車', onclick: function () { goView('buy'); } }),
+          el('button', { class: 'tab' + (view === 'stock' ? ' is-on' : ''), type: 'button', text: '🚗 查在庫車', onclick: function () { goView('stock'); } })
         );
       }
 
@@ -486,7 +500,7 @@
       function renderInner() {
         SD.setKindTheme(view === 'buy' ? 'buy' : 'sell');
         if (view === 'buy') {
-          SD.setApp([
+          setApp([
             SD.topbar(me),
             SD.pageHead('回報收車', 'Report a buy-in', SD.ICO.key),
             el('div', { class: 'wrap' }, [viewTabs()].concat(buy.nodes()))
@@ -495,7 +509,7 @@
           return;
         }
         if (view === 'stock') {
-          SD.setApp([
+          setApp([
             SD.topbar(me),
             SD.pageHead('查在庫車', 'In stock', SD.ICO.car),
             el('div', { class: 'wrap' }, [viewTabs()].concat(stock.viewNodes()))
@@ -538,7 +552,7 @@
             })));
           }
         }
-        SD.setApp([
+        setApp([
           SD.topbar(me),
           SD.pageHead('回報看車', 'Report a visit', SD.ICO.clip),
           el('div', { class: 'wrap' }, bodyKids),
@@ -599,6 +613,13 @@
       });
       optP.then(function (changed) { if (changed) render(); });
       listP.then(function () { render(); });
-    }
-  });
+  }
+  SD.ReportPage = { mount: mountReportPage };
+  if (!SD.WORKBENCH) {
+    SD.start({
+      page: 'report',
+      liffId: (window.SD_CONFIG || {}).liffIds.report,
+      onReady: function (ctx) { return mountReportPage(ctx, {}); }
+    });
+  }
 })();

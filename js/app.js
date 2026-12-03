@@ -5,6 +5,10 @@
   var params = new URLSearchParams(location.search);
   var MOCK = params.get('mock') === '1';
   var PAGE = '';
+  // v8 工作台（/app/）：同一頁用 #hash 切換；舊頁面不設這個旗標，行為不變
+  var WB = !!global.SD_WORKBENCH;
+  var viewParams = null;   // 工作台目前頁面的 hash 參數（#journal?range=week）
+  var API_TIMEOUT_MS = 0;  // 0＝不設逾時（舊頁面）；工作台設 20 秒
 
   /* ---------- 日期（台北） ---------- */
   function taipeiParts(d) {
@@ -395,14 +399,22 @@
         if (raw) mockStore = JSON.parse(raw);
       } catch (e) { mockStore = null; }
       if (!mockStore) mockStore = seedMock();
+      if (params.get('names') === 'test') mockStore = testNames(mockStore);
     }
     return mockStore;
+  }
+  /** ?names=test：截圖用，模擬資料的人名一律換成「測試甲、測試乙…」 */
+  var TEST_NAMES = [['林主管', '測試經理'], ['王小明', '測試甲'], ['陳美玲', '測試乙'], ['黃志偉', '測試丙'], ['張大同', '測試丁'], ['模擬業務A', '測試戊'], ['模擬業務B', '測試己'], ['模擬老闆C', '測試老闆']];
+  function testNames(db) {
+    var txt = JSON.stringify(db);
+    TEST_NAMES.forEach(function (p) { txt = txt.split(p[0]).join(p[1]); });
+    return JSON.parse(txt);
   }
   function currentMockStaff() {
     var role = mockRole();
     var list = store().staff;
     if (role === '管理員') return list[0];
-    if (role === '老闆') return { staffId: 'SD099', name: '模擬老闆', role: '老闆', status: '啟用', boundAt: '2026-11-01 09:00:00' };
+    if (role === '老闆') return { staffId: 'SD099', name: params.get('names') === 'test' ? '測試老闆' : '模擬老闆', role: '老闆', status: '啟用', boundAt: '2026-11-01 09:00:00' };
     if (role === '超級業務') return list[1];
     return list[2];
   }
@@ -946,10 +958,30 @@
   var liffReady = new Promise(function (res, rej) { liffReadyResolve = res; liffReadyReject = rej; });
   liffReady.catch(function () {});
 
+  /** 工作台：請求逾時（約 20 秒）就丟 TIMEOUT，畫面顯示「重試」。舊頁面 API_TIMEOUT_MS=0 不受影響。 */
+  function withTimeout(p, action) {
+    if (!API_TIMEOUT_MS) return p;
+    var ms = API_TIMEOUT_MS;
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () {
+        reject(apiError('連線逾時（超過 ' + (ms % 1000 ? (ms / 1000).toFixed(1) : ms / 1000) + ' 秒），請按「重試」。', 'TIMEOUT'));
+      }, ms);
+      p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+    });
+  }
   async function api(action, payload) {
+    return withTimeout(apiInner(action, payload), action);
+  }
+  async function apiInner(action, payload) {
     if (MOCK) {
       (global.__sdCalls = global.__sdCalls || []).push({ action: action, payload: JSON.parse(JSON.stringify(payload || {})) }); // 測試用
       await new Promise(function (r) { setTimeout(r, MOCK_DELAY); });
+      // ?hang=動作名：模擬這個請求卡住一次（測逾時與重試）；batch 內含該動作也算
+      var hangOn = params.get('hang');
+      if (hangOn && !global.__sdHung && (action === hangOn || (action === 'batch' && ((payload && payload.calls) || []).some(function (c) { return c.action === hangOn; })))) {
+        global.__sdHung = true;
+        await new Promise(function () {});
+      }
       var mr = mockApi(action, payload || {}, idToken); persistMockStore();
       // ?lostreply=1：模擬「後端已存好但回應沒收到」一次（測重按不重複）
       if (params.get('lostreply') === '1' && /^(createVisit|createBuy|saveDailyNote)$/.test(action) && !global.__sdLost) {
@@ -981,7 +1013,31 @@
 
   /* ---------- 本機快取（先顯示上次資料，背景再更新） ---------- */
   var CACHE_PREFIX = 'sd_c_';
-  function cacheKey(name) { return CACHE_PREFIX + (CACHE_SUB || 'anon') + '_' + name; }
+  function cacheKey(name) {
+    if (WB) return WB_CACHE_PREFIX + (CACHE_SUB || 'anon') + '_' + roleTag(meCache) + '_' + name;
+    return CACHE_PREFIX + (CACHE_SUB || 'anon') + '_' + name;
+  }
+  /* 工作台快取鍵：「LINE 使用者＋角色（含業務編號）＋資料名」。角色或帳號一變，舊鍵全部用不到並被清掉。 */
+  var WB_CACHE_PREFIX = 'sd_w_';
+  function roleTag(me) {
+    if (!me) return 'none';
+    return encodeURIComponent(String(me.role || '') + '.' + String(me.staffId || '')).replace(/%/g, '');
+  }
+  /** 清掉工作台快取：keepTag 有給時只留「目前帳號＋這個角色」的鍵，其餘全部刪。 */
+  function wbCachePurge(keepSub, keepTag) {
+    var removed = 0;
+    try {
+      var keep = keepSub && keepTag ? WB_CACHE_PREFIX + keepSub + '_' + keepTag + '_' : null;
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf(WB_CACHE_PREFIX) !== 0) continue;
+        if (keep && k.indexOf(keep) === 0) continue;
+        localStorage.removeItem(k);
+        removed++;
+      }
+    } catch (e) {}
+    return removed;
+  }
   function cacheGet(name, maxAgeMs) {
     try {
       var o = JSON.parse(localStorage.getItem(cacheKey(name)) || 'null');
@@ -998,7 +1054,7 @@
       var limit = Date.now() - 3 * 86400 * 1000;
       for (var i = localStorage.length - 1; i >= 0; i--) {
         var k = localStorage.key(i);
-        if (!k || k.indexOf(CACHE_PREFIX) !== 0) continue;
+        if (!k || (k.indexOf(CACHE_PREFIX) !== 0 && k.indexOf(WB_CACHE_PREFIX) !== 0)) continue;
         var o = JSON.parse(localStorage.getItem(k) || 'null');
         if (!o || o.ts < limit) localStorage.removeItem(k);
       }
@@ -1207,11 +1263,14 @@
   }
 
   var ME_LAST = 'sd_me_last';
+  var START_OPTS = null;
   function ctxFor(me) {
-    return {
+    var c = {
       me: me, api: api, mock: MOCK, close: closeWindow, today: todayStr, month: monthStr, toast: toast,
       swr: swr, cacheGet: cacheGet, cacheSet: cacheSet, batch: apiBatch
     };
+    if (START_OPTS && typeof START_OPTS.wrapCtx === 'function') c = START_OPTS.wrapCtx(c) || c;
+    return c;
   }
   function handleMeError(err, opts) {
     try { localStorage.removeItem(ME_LAST); } catch (e) {}
@@ -1271,10 +1330,13 @@
 
   async function start(opts) {
     PAGE = opts.page;
+    START_OPTS = opts;
+    // 工作台：開頁的第一個請求（合併 me＋今日＋本月）；舊頁面沒有這個 hook，照舊只打 me
+    function fetchMe() { return typeof opts.prefetchMe === 'function' ? opts.prefetchMe() : api('me'); }
     injectSkeletonCss();
     cachePrune();
     // 使用說明：不需綁定或登入，避免被帶去綁定頁。在 LINE 內只安靜初始化，不呼叫 login()。
-    if (wantsView('help')) {
+    if (!WB && wantsView('help')) {
       if (typeof SD.renderHelp === 'function') {
         try { SD.renderHelp(); } catch (e) {
           console.error(e);
@@ -1314,7 +1376,11 @@
     if (last && last.data && last.sub && (Date.now() - last.ts) < 14 * 86400 * 1000) {
       CACHE_SUB = last.sub;
       meCache = last.data;
+      if (WB) wbCachePurge(CACHE_SUB, roleTag(last.data));
       var initP = initLiff(opts.liffId);
+      // 工作台：合併請求先送出（會等 LIFF 登入完成才真的連線），畫面同時用上次的資料先畫
+      var meP = typeof opts.prefetchMe === 'function' ? fetchMe() : null;
+      if (meP) meP.catch(function () {});
       try { opts.onReady(ctxFor(last.data)); } catch (e) { console.error(e); }
       try {
         var r = await initP;
@@ -1323,13 +1389,20 @@
         if (sub && sub !== last.sub) {
           // 換了 LINE 帳號：清掉記住的資料重新開啟
           try { localStorage.removeItem(ME_LAST); } catch (e) {}
+          if (WB) wbCachePurge('', '');
           location.reload();
           return;
         }
-        var fresh = await api('me');
+        var fresh = await (meP || fetchMe());
         saveMe(fresh);
         meCache = fresh;
         if (fresh.role !== last.data.role || fresh.staffId !== last.data.staffId || fresh.status !== last.data.status) {
+          if (typeof opts.onIdentityChange === 'function') {
+            // 工作台：角色／帳號變了 → 整批快取作廢，不整頁重載，直接用新身分重畫
+            wbCachePurge(CACHE_SUB, roleTag(fresh));
+            opts.onIdentityChange(ctxFor(fresh), last.data);
+            return;
+          }
           location.reload();
         }
       } catch (err) {
@@ -1340,25 +1413,41 @@
       return;
     }
     // 2) 第一次開：照原流程（登入 → 讀業務資料）
-    setApp(bootScreen('載入中…'));
+    setApp(typeof opts.bootNode === 'function' ? opts.bootNode() : bootScreen('載入中…'));
     try {
       var init = await initLiff(opts.liffId);
       if (init && init.redirected) return;
       CACHE_SUB = currentSub() || 'anon';
       var profile;
       try {
-        profile = await api('me');
+        profile = await fetchMe();
         saveMe(profile);
       } catch (err) {
         if (handleMeError(err, opts)) return;
         throw err;
       }
       meCache = profile;
+      if (WB) wbCachePurge(CACHE_SUB, roleTag(profile));
       opts.onReady(ctxFor(profile));
     } catch (err) {
       console.error(err);
       liffReadyReject(err);
-      setApp(errorScreen('無法開啟頁面', err.message || '請稍後再試。'));
+      setApp(errorScreen('無法開啟頁面', err.message || '請稍後再試。', WB ? retryFirstOpen : undefined));
+    }
+    /** 工作台：開頁的合併請求失敗（例如逾時）時，「重試」只重送請求，不整頁重載、不重新 liff.init */
+    async function retryFirstOpen() {
+      setApp(typeof opts.bootNode === 'function' ? opts.bootNode() : bootScreen('載入中…'));
+      try {
+        var p2 = await fetchMe();
+        saveMe(p2);
+        meCache = p2;
+        wbCachePurge(CACHE_SUB, roleTag(p2));
+        opts.onReady(ctxFor(p2));
+      } catch (err2) {
+        console.error(err2);
+        if (handleMeError(err2, opts)) return;
+        setApp(errorScreen('無法開啟頁面', err2.message || '請稍後再試。', retryFirstOpen));
+      }
     }
   }
 
@@ -1504,6 +1593,11 @@
 
   /** 讀網址參數：LIFF 第一次開啟時參數包在 liff.state 裡，兩種都要認得 */
   function qp(name) {
+    if (WB) {
+      // 工作台：只看目前頁面的 #hash 參數（開啟時的 ?view=…／liff.state 已由工作台搬進 hash）
+      var hv = viewParams ? viewParams.get(name) : '';
+      return hv == null ? '' : hv;
+    }
     var v = params.get(name);
     if (v != null && v !== '') return v;
     var stt = params.get('liff.state') || '';
@@ -2461,6 +2555,17 @@
   }
 
   global.SD = {
+    WORKBENCH: WB,
+    setViewParams: function (p) { viewParams = p ? new URLSearchParams(p) : null; },
+    setApiTimeout: function (ms) { API_TIMEOUT_MS = Number(ms) || 0; },
+    apiTimeoutMs: function () { return API_TIMEOUT_MS; },
+    wbCachePurge: wbCachePurge,
+    roleTag: roleTag,
+    cacheSub: function () { return CACHE_SUB; },
+    pendingJournal: function (n) { return !!(n && String(n.note || '').trim()) && !String((n && n.managerReply) || '').trim(); },
+    pendingRemark: function (r) { return !!cleanNote(r) && !String((r && r.managerReply) || '').trim(); },
+    apiBatch: apiBatch,
+    rawApi: api,
     start: start,
     isManagerRole: isManagerRole,
     canSeeFloor: canSeeFloor,

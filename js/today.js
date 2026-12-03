@@ -203,10 +203,11 @@
     );
   }
 
-  SD.start({
-    page: 'today',
-    liffId: (window.SD_CONFIG || {}).liffIds.today,
-    onReady: async function (ctx) {
+  /* v8：改成「畫在指定容器」的模組。舊頁面照舊由 SD.start 呼叫；工作台（/app/）用 SD.TodayPage.mount(ctx, opts)，
+   * ctx.setApp 會把畫面畫進工作台自己的容器。 */
+  async function mountTodayPage(ctx, mopts) {
+      mopts = mopts || {};
+      var setApp = ctx.setApp || SD.setApp;
       var me = ctx.me;
       // 班表：?view=shift（沿用今日總結的 LIFF，不需另外註冊）
       if (SD.qp('view') === 'shift' && SD.Shift) {
@@ -237,6 +238,8 @@
       var weekError = null;
       var rangeMode = 'day';
       var pendingNoteReq = null; // v7.5：工作日誌送出識別碼
+      var filterOpen = false;    // v8 精簡版：「篩選」面板是否展開
+      if (SD.qp('filter') === 'pending' || SD.qp('filter') === 'notes') filterMode = SD.qp('filter');
 
       if (isMgr && SD.qp('scope') === 'store') { scope = 'store'; filterId = ''; }
       if (isMgr && SD.qp('scope') === 'self') { scope = 'self'; filterId = me.staffId; }
@@ -291,6 +294,10 @@
       }
 
       function syncUrl() {
+        if (typeof ctx.setParams === 'function') { // 工作台：寫進 #journal?date=…&range=…
+          ctx.setParams({ date: viewDate === ctx.today() ? '' : viewDate, range: isRange() ? rangeMode : '', mode: kind === 'buy' ? 'buy' : '' });
+          return;
+        }
         try {
           var u = new URL(location.href);
           u.searchParams.set('date', viewDate);
@@ -507,6 +514,7 @@
 
       function switchKind(k) {
         kind = k;
+        if (typeof ctx.setParams === 'function') syncUrl();
         refresh();
         window.scrollTo(0, 0);
       }
@@ -526,6 +534,7 @@
 
       function inboxBar() {
         if (!isMgr || scope !== 'store') return null;
+        if (mopts.compact) return null; // 精簡版：待回覆與篩選收進上方「篩選」列
         var c = inboxCounts();
         var sumText = c.weekOnly
           ? ('待回覆：日誌' + c.pendingNotes + '筆')
@@ -548,6 +557,7 @@
 
       function statsKids(kindName, data, cnt) {
         if (filterMode) return [];
+        if (mopts.compact) return compactStats(kindName, data, cnt);
         if (kindName === 'buy') {
           return [
             el('div', { class: 'stats-4' },
@@ -627,7 +637,7 @@
           if (feed.length) kids.push(el('div', { class: 'today-feed' }, feed));
           if (!filterMode) kids.push(el('p', { class: 'hint', style: { marginTop: '16px' }, text: '工作日誌在「賣車」分頁填寫。' }));
         }
-        SD.setApp([
+        setApp([
           SD.topbar(me),
           SD.pageHead('今日總結', (viewDate === ctx.today() ? 'Today' : viewDate) + '｜收車', SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
@@ -715,7 +725,7 @@
             ));
           }
         }
-        SD.setApp([
+        setApp([
           SD.topbar(me),
           SD.pageHead(rangeMode === 'month' ? '工作日誌（月）' : '工作日誌（週）', rangeMode === 'month' ? monthLabelOf(wr.month) : weekLabel(wr.fromDate, wr.toDate), SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
@@ -723,7 +733,112 @@
         afterRender();
       }
 
+      /* ---------- v8 精簡版（工作台用；舊頁面不走這裡） ---------- */
+      function segCtl(items, cur, onPick, cls) {
+        return el('div', { class: 'seg-ctl' + (cls ? ' ' + cls : ''), role: 'group' }, items.map(function (it) {
+          return el('button', { class: 'seg-ctl-item' + (cur === it[0] ? ' is-on' : ''), type: 'button', text: it[1], onclick: function () { if (cur !== it[0]) onPick(it[0]); } });
+        }));
+      }
+      function setScope(v) {
+        if (v === 'store') { scope = 'store'; filterId = ''; }
+        else { scope = 'self'; filterId = me.staffId; if (isRange()) { rangeMode = 'day'; syncUrl(); } }
+        refresh();
+      }
+      function compactDateNav() {
+        var today = ctx.today();
+        if (isMgr && scope === 'store' && rangeMode === 'month') {
+          var mb = monthBoundsOf(viewDate, today);
+          return el('div', { class: 'jr-date' },
+            el('button', { class: 'icon-btn', type: 'button', 'aria-label': '上個月', title: '上個月', onclick: function () { shiftMonthNav(-1); } }, SD.svg(SD.ICO.chevL, 'ico')),
+            el('div', { class: 'jr-date-label', text: monthLabelOf(mb.month) }),
+            el('button', { class: 'icon-btn', type: 'button', 'aria-label': '下個月', title: '下個月', disabled: mb.month >= today.slice(0, 7), onclick: function () { shiftMonthNav(1); } }, SD.svg(SD.ICO.chevR, 'ico'))
+          );
+        }
+        if (isMgr && scope === 'store' && rangeMode === 'week') {
+          var wr = weekBounds(viewDate, today);
+          var atCur = wr.monday === weekBounds(today, today).monday;
+          return el('div', { class: 'jr-date' },
+            el('button', { class: 'icon-btn', type: 'button', 'aria-label': '上一週', title: '上一週', onclick: function () { shiftWeek(-1); } }, SD.svg(SD.ICO.chevL, 'ico')),
+            el('label', { class: 'jr-date-label' }, el('span', { text: weekLabel(wr.fromDate, wr.toDate) }),
+              el('input', { class: 'jr-date-input', type: 'date', value: viewDate, max: today, 'aria-label': '選擇日期以切換週', onchange: function (e) { setViewDate(e.target.value); } })),
+            el('button', { class: 'icon-btn', type: 'button', 'aria-label': '下一週', title: '下一週', disabled: atCur, onclick: function () { shiftWeek(1); } }, SD.svg(SD.ICO.chevR, 'ico'))
+          );
+        }
+        var isToday = viewDate === today;
+        return el('div', { class: 'jr-date' + (isMgr && scope === 'store' ? '' : ' self-date-nav') },
+          el('button', { class: 'icon-btn', type: 'button', 'aria-label': '前一天', title: '前一天', onclick: function () { shiftDay(-1); } }, SD.svg(SD.ICO.chevL, 'ico')),
+          el('label', { class: 'jr-date-label' },
+            el('span', { text: mdLabel(viewDate) + '（' + weekdayLabel(viewDate).slice(1) + '）' + (isToday ? '　今天' : '') }),
+            el('input', { class: 'jr-date-input', type: 'date', value: viewDate, max: today, 'aria-label': '選擇日期', onchange: function (e) { setViewDate(e.target.value); } })),
+          el('button', { class: 'icon-btn', type: 'button', 'aria-label': '後一天', title: '後一天', disabled: viewDate >= today, onclick: function () { shiftDay(1); } }, SD.svg(SD.ICO.chevR, 'ico')),
+          isToday ? null : el('button', { class: 'jr-today', type: 'button', text: '回到今天', onclick: function () { setViewDate(ctx.today()); } })
+        );
+      }
+      function filterBar() {
+        var c = inboxCounts();
+        var pendingN = c.pendingNotes + (c.weekOnly ? 0 : c.pendingRemarks);
+        var staffName = '';
+        staffOptions.forEach(function (o) { if (o.staffId === filterId) staffName = o.name; });
+        var active = (filterId ? 1 : 0) + (filterMode ? 1 : 0);
+        var sel = el('select', { class: 'select', 'aria-label': '篩選業務', onchange: function (e) { filterId = e.target.value; refresh(); } });
+        sel.appendChild(el('option', { value: '', text: '全部業務' }));
+        staffOptions.forEach(function (o) { sel.appendChild(el('option', { value: o.staffId, text: o.name + '（' + o.staffId + '）' })); });
+        sel.value = filterId;
+        var sumText = c.weekOnly ? ('待回覆：日誌' + c.pendingNotes + '筆') : ('待回覆：日誌' + c.pendingNotes + '筆/備註' + c.pendingRemarks + '筆');
+        var panel = el('div', { class: 'jr-filter-panel' + (filterOpen ? '' : ' is-hidden') },
+          el('div', { class: 'field' }, el('label', { class: 'label', text: '篩選業務' }), sel),
+          el('div', { class: 'label', text: '備註／日誌' }),
+          el('div', { class: 'inbox-filters' },
+            el('button', { class: 'chip' + (filterMode === '' ? ' is-on' : ''), type: 'button', text: '全部', onclick: function () { setFilter(''); } }),
+            el('button', { class: 'chip' + (filterMode === 'notes' ? ' is-on' : ''), type: 'button', text: '只看有備註', onclick: function () { setFilter('notes'); } }),
+            el('button', { class: 'chip' + (filterMode === 'pending' ? ' is-on' : ''), type: 'button', text: '只看待回覆', onclick: function () { setFilter('pending'); } })
+          ),
+          el('p', { class: 'check-hint inbox-sum', text: sumText })
+        );
+        return el('div', { class: 'jr-filter' },
+          el('div', { class: 'jr-filter-row' },
+            el('button', { class: 'jr-filter-btn' + (active ? ' is-active' : ''), type: 'button', 'aria-expanded': filterOpen ? 'true' : 'false', onclick: function () { filterOpen = !filterOpen; renderKeepFocus(); } },
+              SD.svg(SD.ICO.filter || SD.ICO.chevR, 'ico'), el('span', { text: '篩選' + (active ? '（' + active + '）' : '') })),
+            el('span', { class: 'jr-filter-desc', text: [staffName || '全部業務', filterMode === 'pending' ? '只看待回覆' : filterMode === 'notes' ? '只看有備註' : ''].filter(Boolean).join('・') }),
+            pendingN ? el('button', { class: 'jr-pending' + (filterMode === 'pending' ? ' is-on' : ''), type: 'button', text: '待回覆 ' + pendingN, onclick: function () { setFilter(filterMode === 'pending' ? '' : 'pending'); } }) : null
+          ),
+          panel
+        );
+      }
+      function compactHead() {
+        var kids = [];
+        var storeTools = isMgr && scope === 'store';
+        if (!(storeTools && isRange())) kids.push(SD.kindSwitch(kind, switchKind));
+        if (isMgr) {
+          kids.push(el('div', { class: 'jr-toolbar' },
+            segCtl([['store', '全店'], ['self', '個人']], scope, setScope, 'jr-scope'),
+            storeTools ? segCtl([['day', '查一天'], ['week', '查一週'], ['month', '查一個月']], rangeMode, setRangeMode, 'jr-range range-switch') : null
+          ));
+        }
+        kids.push(compactDateNav());
+        if (storeTools) kids.push(filterBar());
+        return kids;
+      }
+      function compactStats(kindName, data, cnt) {
+        var isBuy = kindName === 'buy';
+        var nums = [[isBuy ? '估車' : '帶看', isBuy ? data.appraisalCount : data.visitCount], ['下訂', cnt.order], ['成交', cnt.deal], ['退訂', cnt.cancel]];
+        return [
+          el('div', { class: 'jr-stats' }, nums.map(function (x) {
+            return el('div', { class: 'jr-stat' }, el('b', { text: String(x[1] || 0) }), el('span', { text: x[0] }));
+          })),
+          el('details', { class: 'jr-more' },
+            el('summary', { text: '追蹤狀態・客戶來源' }),
+            el('p', { class: 'check-hint', text: isBuy ? '每一筆收車回報都算一次估車；下訂、成交、退訂另外計算。' : '每一筆看車回報都算一次帶看；下訂、成交、退訂另外計算。' }),
+            el('div', { class: 'section-title', text: '追蹤狀態' }),
+            bars(cnt.follow),
+            el('div', { class: 'section-title', text: '客戶來源' }),
+            bars(SD.mergeSourceCounts(data.sourceCounts))
+          )
+        ];
+      }
+
       function render() {
+        if (mopts.compact) { renderCompact(); return; }
         var showWeekTools = isMgr && scope === 'store';
         var headExtra = [shiftEntry()];
         if (!(showWeekTools && isRange())) {
@@ -747,18 +862,26 @@
           }
         }
 
-        var showStaff = isMgr && !(scope === 'self' && (filterId === me.staffId || !filterId));
-        if (isMgr && scope === 'store' && !filterId) showStaff = true;
-
         if (!isMgr) { var selfNav = dateNav(); if (selfNav) headExtra.push(selfNav); }
         else if (scope === 'self') { var selfNav2 = dateNav(); if (selfNav2) headExtra.push(selfNav2); }
+        renderBody(headExtra);
+      }
+
+      function renderCompact() {
+        renderBody(compactHead());
+      }
+
+      function renderBody(headExtra) {
+        var showWeekTools = isMgr && scope === 'store';
+        var showStaff = isMgr && !(scope === 'self' && (filterId === me.staffId || !filterId));
+        if (isMgr && scope === 'store' && !filterId) showStaff = true;
 
         if (showWeekTools && isRange()) { renderWeek(headExtra); return; }
 
         if (kind === 'buy') { renderBuy(headExtra, showStaff); afterRender(); return; }
 
         if (!summary) {
-          SD.setApp([
+          setApp([
             SD.topbar(me),
             SD.pageHead('今日總結', viewDate === ctx.today() ? 'Today' : viewDate, SD.ICO.cal),
             el('div', { class: 'wrap' }, headExtra, SD.loadingNote('讀取中…'), SD.skeleton(5))
@@ -815,7 +938,7 @@
           ));
         }
 
-        SD.setApp([
+        setApp([
           SD.topbar(me),
           SD.pageHead(isMgr && scope === 'store' && !filterId ? '今日總結（全店）' : '今日總結', viewDate === ctx.today() ? 'Today' : viewDate, SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
@@ -930,15 +1053,22 @@
           if (forKind === 'buy') {
             if (SD.isUpdatingError(err)) { buyUpdating = true; renderKeepFocus(); return; }
             if (buyData) { renderKeepFocus(); ctx.toast('更新失敗：' + (err.message || '請稍後再試')); }
-            else SD.setApp([SD.topbar(me), SD.errorScreen('無法載入今日收車', err.message, refresh)]);
+            else setApp([SD.topbar(me), SD.errorScreen('無法載入今日收車', err.message, refresh)]);
             return;
           }
           if (summary) { renderKeepFocus(); ctx.toast('更新失敗：' + (err.message || '請稍後再試')); }
-          else SD.setApp([SD.topbar(me), SD.errorScreen('無法載入今日總結', err.message, refresh)]);
+          else setApp([SD.topbar(me), SD.errorScreen('無法載入今日總結', err.message, refresh)]);
         }
       }
 
       await refresh();
-    }
-  });
+  }
+  SD.TodayPage = { mount: mountTodayPage };
+  if (!SD.WORKBENCH) {
+    SD.start({
+      page: 'today',
+      liffId: (window.SD_CONFIG || {}).liffIds.today,
+      onReady: function (ctx) { return mountTodayPage(ctx, {}); }
+    });
+  }
 })();

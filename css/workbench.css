@@ -1,0 +1,126 @@
+/* SD上達_業務系統｜v8 工作台樣式（只在 /app/ 載入） */
+:root {
+  --shift: #22B8CF;          /* 班表專用：青色，與賣車紅、收車綠區分 */
+  --shift-rgb: 34, 184, 207;
+  --nav-h: 62px;
+}
+body.wb { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); }
+.wb .page-head { padding-top: 14px; padding-bottom: 6px; }
+.wb .page-head .page-title { font-size: 22px; }
+.wb .page-head .ico { width: 30px; height: 30px; }
+.wb-top .wb-brand { display: flex; align-items: center; text-decoration: none; }
+.wb-main { min-height: calc(100dvh - var(--header-h) - var(--nav-h)); }
+
+/* 骨架 */
+.wb-boot-top { height: var(--header-h); border-bottom: 2px solid var(--accent); background: #0d0d0f; }
+.wb-sk { border-radius: 10px; margin: 14px 0; background: linear-gradient(90deg, rgba(127,127,127,.12) 25%, rgba(127,127,127,.22) 37%, rgba(127,127,127,.12) 63%); background-size: 400% 100%; animation: wbsk 1.2s ease infinite; }
+.wb-sk-line { height: 26px; width: 55%; }
+.wb-sk-row { height: 48px; }
+.wb-sk-card { height: 120px; }
+@keyframes wbsk { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+
+/* 底部導覽 */
+.wb-nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: flex; height: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: rgba(12, 12, 14, 0.97); border-top: 1px solid var(--border-soft);
+  backdrop-filter: blur(8px);
+}
+.wb-nav-item {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 0; background: transparent; color: var(--dim); font-size: 12px; font-weight: 600; letter-spacing: .06em;
+}
+.wb-nav-item .ico { width: 24px; height: 24px; }
+.wb-nav-item .ico svg { width: 100%; height: 100%; }
+.wb-nav-item.is-on { color: #fff; }
+.wb-nav-item.is-on .ico { color: var(--accent); }
+.wb-nav-item.is-shift { color: #22B8CF; }            /* 班表永遠是青色，一眼可辨 */
+.wb-nav-item.is-shift.is-on { color: #22B8CF; }
+.wb-nav-item.is-shift.is-on .ico { color: #22B8CF; }
+
+/* 班表頁：主色換成青色 */
+.wb-view-shift { --accent: #22B8CF; --accent-2: #2BC4DA; --accent-soft: #6FD6E6; --accent-rgb: 34, 184, 207; --accent-on: #04181c; }
+.wb-view-shift .page-head .ico { color: #22B8CF; }
+
+/* 首頁 */
+.wb-home { padding-top: 14px; }
+.wb-hello { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.wb-hello-name { font-size: 20px; font-weight: 700; }
+.wb-hello-date { color: var(--muted); font-size: 14px; }
+.wb-shift-row {
+  display: flex; align-items: center; gap: 10px; text-decoration: none; color: #fff;
+  padding: 12px 14px; border-radius: 12px; margin: 0 0 14px;
+  background: rgba(34, 184, 207, 0.12); border: 1px solid rgba(34, 184, 207, 0.55); border-left: 5px solid #22B8CF;
+}
+.wb-shift-row > .ico { width: 22px; height: 22px; color: #22B8CF; flex: 0 0 auto; }
+.wb-shift-row .ico svg { width: 100%; height: 100%; }
+.wb-shift-k { color: #6FD6E6; font-size: 13px; font-weight: 700; letter-spacing: .06em; flex: 0 0 auto; }
+.wb-shift-v { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-shift-t { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wb-row-go { width: 18px; height: 18px; color: var(--dim); flex: 0 0 auto; }
+.wb-row-go svg { width: 100%; height: 100%; }
+.wb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 18px; }
+.wb-act { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 52px; text-decoration: none; font-weight: 700; }
+.wb-act .ico { width: 18px; height: 18px; }
+.wb-act .ico svg { width: 100%; height: 100%; }
+.wb-act-buy { background: #2D7A34; color: #fff; border: 1px solid #2D7A34; }
+.wb-group { margin: 0 0 16px; }
+.wb-group-h { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .08em; margin: 0 2px 6px; }
+.wb-group-link { color: var(--accent-soft); text-decoration: none; font-weight: 600; letter-spacing: 0; }
+.wb-list { border-top: 1px solid var(--border-soft); }
+.wb-row {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 2px;
+  border-bottom: 1px solid var(--border-soft); text-decoration: none; color: #fff;
+}
+.wb-row-label { flex: 0 0 72px; color: var(--muted); font-size: 14px; }
+.wb-row-value { flex: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wb-row-value.is-alert { color: #FF8A94; }
+.wb-row-pending .wb-row-label { flex: 1; color: #fff; font-weight: 600; }
+.wb-row-pending .wb-row-value { flex: 0 0 auto; color: var(--accent-soft); }
+.wb-row-sell .wb-row-label { border-left: 3px solid var(--accent); padding-left: 8px; }
+.wb-row-buy .wb-row-label { border-left: 3px solid #52B844; padding-left: 8px; }
+.wb-more summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 8px 2px; }
+.wb-more .unreported { padding: 0 0 8px; }
+.wb-foot { display: flex; justify-content: center; gap: 22px; margin: 22px 0 8px; }
+.wb-foot-link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: 14px; }
+.wb-foot-link .ico { width: 18px; height: 18px; }
+.wb-foot-link .ico svg { width: 100%; height: 100%; }
+.wb-retry { margin: 0 0 14px; }
+.wb-retry-title { font-weight: 700; margin-bottom: 4px; }
+.wb-retry p { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+
+/* 今日總結精簡版：分段控制＋收合篩選 */
+.seg-ctl { display: flex; background: #161618; border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
+.seg-ctl-item { flex: 1; min-height: 36px; border: 0; background: transparent; color: var(--muted); font-weight: 600; font-size: 14px; border-radius: 7px; white-space: nowrap; padding: 0 6px; }
+.seg-ctl-item.is-on { background: var(--accent); color: var(--accent-on); }
+.jr-toolbar { display: flex; gap: 8px; margin: 0 0 10px; }
+.jr-toolbar .jr-scope { flex: 0 0 auto; }
+.jr-toolbar .jr-scope .seg-ctl-item { padding: 0 12px; }
+.jr-toolbar .jr-range { flex: 1; }
+.wb .tabs { margin: 0 0 10px; }
+.jr-date { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.jr-date .icon-btn { flex: 0 0 auto; }
+.jr-date-label { position: relative; flex: 1; text-align: center; font-weight: 700; padding: 8px 4px; border-radius: 10px; border: 1px solid var(--border-soft); background: rgba(255,255,255,.03); cursor: pointer; }
+.jr-date-input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.jr-today { flex: 0 0 auto; border: 1px solid var(--border); background: transparent; color: var(--accent-soft); border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; }
+.jr-filter { margin: 0 0 12px; }
+.jr-filter-row { display: flex; align-items: center; gap: 8px; }
+.jr-filter-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: transparent; color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 600; }
+.jr-filter-btn .ico { width: 16px; height: 16px; }
+.jr-filter-btn .ico svg { width: 100%; height: 100%; }
+.jr-filter-btn.is-active { border-color: var(--accent); color: var(--accent-soft); }
+.jr-filter-desc { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jr-pending { border: 1px solid rgba(255, 90, 102, .6); background: rgba(255, 90, 102, .1); color: #FF8A94; border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.jr-pending.is-on { background: #FF5A66; color: #fff; }
+.jr-filter-panel { margin-top: 10px; padding: 12px; border: 1px solid var(--border-soft); border-radius: 12px; background: rgba(255,255,255,.02); }
+.jr-filter-panel.is-hidden { display: none; }
+.jr-filter-panel .field { margin-bottom: 10px; }
+.jr-stats { display: flex; border: 1px solid var(--border-soft); border-radius: 12px; margin: 0 0 8px; }
+.jr-stat { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 10px 0 8px; }
+.jr-stat + .jr-stat { border-left: 1px solid var(--border-soft); }
+.jr-stat b { font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.jr-stat span { font-size: 12px; color: var(--muted); letter-spacing: .08em; }
+.jr-more { margin: 0 0 10px; }
+.jr-more summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 2px; }
+.jr-more .section-title { margin-top: 10px; }

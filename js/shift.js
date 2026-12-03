@@ -37,6 +37,7 @@
     /** opts.back：回上一頁的網址（嵌在今日總結頁時用）。 */
     mount: async function (ctx, opts) {
       opts = opts || {};
+      var setApp = ctx.setApp || SD.setApp;
       var me = ctx.me;
       var isMgr = SD.isManagerRole(me.role);
       var today = ctx.today();
@@ -278,7 +279,7 @@
         } else {
           kids = kids.concat(weekView());
         }
-        SD.setApp([SD.topbar(me), head, el('div', { class: 'wrap shift-wrap' }, kids)]);
+        setApp([SD.topbar(me), head, el('div', { class: 'wrap shift-wrap' }, kids)]);
       }
 
       await refresh();

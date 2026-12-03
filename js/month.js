@@ -82,10 +82,11 @@
     );
   }
 
-  SD.start({
-    page: 'month',
-    liffId: (window.SD_CONFIG || {}).liffIds.month,
-    onReady: async function (ctx) {
+  /* v8：改成「畫在指定容器」的模組。舊頁面照舊由 SD.start 呼叫；工作台（/app/）用 SD.MonthPage.mount(ctx, opts)，
+   * ctx.setApp 會把畫面畫進工作台自己的容器。 */
+  async function mountMonthPage(ctx, mopts) {
+      mopts = mopts || {};
+      var setApp = ctx.setApp || SD.setApp;
       var me = ctx.me;
       var isMgr = SD.isManagerRole(me.role);
       var kind = SD.initialKind();
@@ -151,7 +152,7 @@
       function render() {
         document.title = title() + '｜SD上達_業務系統';
         if (updating) {
-          SD.setApp([
+          setApp([
             SD.topbar(me),
             SD.pageHead(title(), 'My month', SD.ICO.chart),
             el('div', { class: 'wrap' }, SD.kindSwitch(kind, switchKind), SD.updatingCard())
@@ -159,7 +160,7 @@
           return;
         }
         if (!data) {
-          SD.setApp([
+          setApp([
             SD.topbar(me),
             SD.pageHead(title(), 'My month', SD.ICO.chart),
             el('div', { class: 'wrap' },
@@ -260,7 +261,7 @@
           kids.push(table);
         }
 
-        SD.setApp([
+        setApp([
           SD.topbar(me),
           SD.pageHead(title(), 'My month', SD.ICO.chart),
           el('div', { class: 'wrap' }, kids)
@@ -292,11 +293,18 @@
           loading = false;
           if (forKind === 'buy' && SD.isUpdatingError(err)) { updating = true; render(); return; }
           if (data) { render(); ctx.toast('更新失敗：' + (err.message || '請稍後再試')); }
-          else SD.setApp([SD.topbar(me), SD.errorScreen('無法載入本月成績', err.message, refresh)]);
+          else setApp([SD.topbar(me), SD.errorScreen('無法載入本月成績', err.message, refresh)]);
         }
       }
 
       await refresh();
-    }
-  });
+  }
+  SD.MonthPage = { mount: mountMonthPage };
+  if (!SD.WORKBENCH) {
+    SD.start({
+      page: 'month',
+      liffId: (window.SD_CONFIG || {}).liffIds.month,
+      onReady: function (ctx) { return mountMonthPage(ctx, {}); }
+    });
+  }
 })();

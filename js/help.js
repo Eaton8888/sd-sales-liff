@@ -165,10 +165,11 @@
     );
   }
 
-  SD.renderHelp = function () {
+  SD.renderHelp = function (setAppFn) {
+    var setApp = typeof setAppFn === 'function' ? setAppFn : SD.setApp;
     document.title = '使用說明｜SD上達_業務系統';
     document.documentElement.style.background = '#0a0a0b';
-    SD.setApp([
+    setApp([
       SD.topbar(null),
       el('div', { class: 'page-head help-head' },
         el('div', {},
