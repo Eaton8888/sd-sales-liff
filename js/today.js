@@ -95,6 +95,38 @@
     }));
   }
 
+  function addDaysYmd(s, n) {
+    var p = String(s || '').split('-');
+    var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n));
+    return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2);
+  }
+  function mdLabel(s) {
+    var p = String(s || '').split('-');
+    if (p.length < 3) return s || '';
+    return Number(p[1]) + '/' + Number(p[2]);
+  }
+  function weekdayLabel(s) {
+    var names = ['日', '一', '二', '三', '四', '五', '六'];
+    var p = String(s || '').split('-');
+    var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+    if (isNaN(dt.getTime())) return '';
+    return '週' + names[dt.getUTCDay()];
+  }
+  function weekBounds(anchor, today) {
+    var src = anchor || today;
+    var p = String(src).split('-');
+    var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+    var monOff = (dt.getUTCDay() + 6) % 7;
+    var monday = addDaysYmd(src, -monOff);
+    var sunday = addDaysYmd(monday, 6);
+    var toDate = sunday > today ? today : sunday;
+    if (toDate < monday) toDate = monday;
+    return { monday: monday, sunday: sunday, fromDate: monday, toDate: toDate };
+  }
+  function weekLabel(fromDate, toDate) {
+    return mdLabel(fromDate) + '～' + mdLabel(toDate);
+  }
+
   /** 舊後端（v2）只有 resultCounts：換算成 下訂／成交／退訂 與 追蹤狀態 */
   function countsOf(summary) {
     var rc = summary.resultCounts || {};
@@ -162,10 +194,14 @@
       var saving = false;
       var staffOptions = [];
       var viewDate = SD.qp('date') || ctx.today();
+      if (viewDate > ctx.today()) viewDate = ctx.today();
       var deepFocus = SD.qp('focus') || '';
       var deepId = SD.qp('id') || '';
       var deepStaff = SD.qp('staffId') || '';
       var deepApplied = false;
+      var weekData = null;
+      var weekError = null;
+      var rangeMode = 'day';
 
       if (isMgr && SD.qp('scope') === 'store') { scope = 'store'; filterId = ''; }
       if (isMgr && SD.qp('scope') === 'self') { scope = 'self'; filterId = me.staffId; }
@@ -174,11 +210,20 @@
         scope = SD.qp('scope') === 'self' ? 'self' : 'store';
         if (scope === 'store') filterId = '';
       }
+      if (isMgr && scope === 'store' && SD.qp('range') === 'week' && kind !== 'buy' && deepFocus !== 'buy') {
+        rangeMode = 'week';
+      }
 
       var loading = false;
       var noteDirty = false;
       var seq = 0;
-      function cacheName() { return (kind === 'buy' ? 'buytoday_' : 'today_') + viewDate + '_' + scope + '_' + (filterId || ''); }
+      function cacheName() {
+        if (rangeMode === 'week') {
+          var wr = weekBounds(viewDate, ctx.today());
+          return 'weeknotes_' + wr.fromDate + '_' + wr.toDate + '_' + scope + '_' + (filterId || '');
+        }
+        return (kind === 'buy' ? 'buytoday_' : 'today_') + viewDate + '_' + scope + '_' + (filterId || '');
+      }
 
       function apply(results) {
         summary = results[0];
@@ -192,6 +237,105 @@
           staffOptions = Object.keys(map).sort().map(function (id) { return { staffId: id, name: map[id] }; });
         }
         if (!noteDirty) note = '';
+      }
+
+      function applyWeek(data) {
+        weekData = data || null;
+        weekError = null;
+        if (isMgr && scope === 'store' && data && data.staffSummary && !filterId) {
+          staffOptions = data.staffSummary.map(function (s) {
+            return { staffId: s.staffId, name: s.staffName || s.staffId };
+          });
+        }
+      }
+
+      function syncUrl() {
+        try {
+          var u = new URL(location.href);
+          u.searchParams.set('date', viewDate);
+          if (rangeMode === 'week') u.searchParams.set('range', 'week');
+          else u.searchParams.delete('range');
+          var qs = u.searchParams.toString();
+          history.replaceState(null, '', u.pathname + (qs ? '?' + qs : '') + u.hash);
+        } catch (e) {}
+      }
+
+      function setViewDate(next) {
+        var today = ctx.today();
+        next = String(next || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) return;
+        if (next > today) next = today;
+        if (next === viewDate) {
+          if (rangeMode === 'week') { syncUrl(); refresh(); }
+          return;
+        }
+        viewDate = next;
+        syncUrl();
+        refresh();
+      }
+
+      function shiftDay(n) {
+        setViewDate(addDaysYmd(viewDate, n));
+      }
+
+      function shiftWeek(n) {
+        var today = ctx.today();
+        var cur = weekBounds(viewDate, today);
+        var nextMonday = addDaysYmd(cur.monday, n * 7);
+        var thisMon = weekBounds(today, today).monday;
+        if (nextMonday > thisMon) return;
+        setViewDate(nextMonday > today ? today : nextMonday);
+      }
+
+      function setRangeMode(mode) {
+        if (mode === 'week') {
+          if (!(isMgr && scope === 'store')) return;
+          rangeMode = 'week';
+          kind = 'sell';
+        } else {
+          rangeMode = 'day';
+        }
+        syncUrl();
+        refresh();
+      }
+
+      function weekErrorText(err) {
+        if (!err) return '';
+        if (err.code === 'UNKNOWN_ACTION' || /未知的操作/.test(String(err.message || ''))) {
+          return '後端尚未更新（請先部署 v7.3 後再查一週）。可改回「查一天」查看單日日誌。';
+        }
+        return err.message || '無法載入本週工作日誌';
+      }
+
+      function dateNav() {
+        if (!(isMgr && scope === 'store')) return null;
+        var today = ctx.today();
+        var kids = [
+          el('div', { class: 'tabs range-switch' },
+            el('button', { class: 'tab' + (rangeMode === 'day' ? ' is-on' : ''), type: 'button', text: '查一天', onclick: function () { setRangeMode('day'); } }),
+            el('button', { class: 'tab' + (rangeMode === 'week' ? ' is-on' : ''), type: 'button', text: '查一週', onclick: function () { setRangeMode('week'); } })
+          )
+        ];
+        if (rangeMode === 'day') {
+          kids.push(el('div', { class: 'date-nav' },
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '前一天', onclick: function () { shiftDay(-1); } }),
+            el('input', { class: 'input', type: 'date', value: viewDate, max: today, onchange: function (e) { setViewDate(e.target.value); } }),
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '後一天', disabled: viewDate >= today, onclick: function () { shiftDay(1); } })
+          ));
+        } else {
+          var wr = weekBounds(viewDate, today);
+          var atCur = wr.monday === weekBounds(today, today).monday;
+          kids.push(el('div', { class: 'date-nav' },
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '上一週', onclick: function () { shiftWeek(-1); } }),
+            el('div', { class: 'week-range', text: weekLabel(wr.fromDate, wr.toDate) }),
+            el('button', { class: 'btn btn-ghost', type: 'button', text: '下一週', disabled: atCur, onclick: function () { shiftWeek(1); } })
+          ));
+          kids.push(el('div', { class: 'field' },
+            el('label', { class: 'label', text: '選擇日期以切換週' }),
+            el('input', { class: 'input', type: 'date', value: viewDate, max: today, onchange: function (e) { setViewDate(e.target.value); } })
+          ));
+        }
+        return el('div', { class: 'range-panel' }, kids);
       }
 
       function replyHandlers() {
@@ -229,6 +373,12 @@
       }
 
       async function fetchData() {
+        if (rangeMode === 'week') {
+          var wr = weekBounds(viewDate, ctx.today());
+          var weekPayload = { fromDate: wr.fromDate, toDate: wr.toDate };
+          if (isMgr && scope === 'store' && filterId) weekPayload.staffId = filterId;
+          return ctx.api('listDailyNotesRange', weekPayload);
+        }
         var payload = { date: viewDate };
         if (isMgr && scope === 'self') payload.staffId = filterId || me.staffId;
         if (isMgr && scope === 'store' && filterId) payload.staffId = filterId;
@@ -264,7 +414,7 @@
         btn.disabled = true;
         btn.textContent = '儲存中…';
         try {
-          var rec = await ctx.api('saveDailyNote', { date: viewDate, note: text });
+          var rec = await ctx.api('saveDailyNote', { date: rangeMode === 'week' ? ctx.today() : viewDate, note: text });
           note = rec.note;
           noteDirty = false;
           ctx.toast('工作日誌已提交');
@@ -288,19 +438,26 @@
       }
 
       function inboxCounts() {
+        if (rangeMode === 'week') {
+          var wnotes = (weekData && weekData.notes) || [];
+          return { pendingNotes: weekData && weekData.pendingCount != null ? weekData.pendingCount : wnotes.filter(pendingJournal).length, pendingRemarks: 0, weekOnly: true };
+        }
         var notes = (summary && summary.dailyNotes) || [];
         var pendingNotes = notes.filter(pendingJournal).length;
         var pendingVisits = visits.filter(pendingRemark).length;
         var recs = (kind === 'buy' ? (buyData && buyData.records) : (buyInbox && buyInbox.records)) || [];
         var pendingBuys = recs.filter(pendingRemark).length;
-        return { pendingNotes: pendingNotes, pendingRemarks: pendingVisits + pendingBuys };
+        return { pendingNotes: pendingNotes, pendingRemarks: pendingVisits + pendingBuys, weekOnly: false };
       }
 
       function inboxBar() {
         if (!isMgr || scope !== 'store') return null;
         var c = inboxCounts();
+        var sumText = c.weekOnly
+          ? ('待回覆：日誌' + c.pendingNotes + '筆')
+          : ('待回覆：日誌' + c.pendingNotes + '筆/備註' + c.pendingRemarks + '筆');
         return el('div', { class: 'inbox-bar' },
-          el('div', { class: 'inbox-sum', text: '待回覆：日誌' + c.pendingNotes + '筆/備註' + c.pendingRemarks + '筆' }),
+          el('div', { class: 'inbox-sum', text: sumText }),
           el('div', { class: 'inbox-filters' },
             el('button', { class: 'chip' + (filterMode === '' ? ' is-on' : ''), type: 'button', text: '全部', onclick: function () { setFilter(''); } }),
             el('button', { class: 'chip' + (filterMode === 'notes' ? ' is-on' : ''), type: 'button', text: '只看有備註', onclick: function () { setFilter('notes'); } }),
@@ -398,17 +555,110 @@
         }
         SD.setApp([
           SD.topbar(me),
-          SD.pageHead('今日總結', 'Today｜收車', SD.ICO.cal),
+          SD.pageHead('今日總結', (viewDate === ctx.today() ? 'Today' : viewDate) + '｜收車', SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
         ]);
       }
 
+      function staffSummaryCard() {
+        var list = (weekData && weekData.staffSummary) || [];
+        if (!list.length) return el('div', { class: 'empty', text: '這一週還沒有人填寫工作日誌。' });
+        return el('div', { class: 'card staff-sum' },
+          el('div', { class: 'inbox-sum', text: '共 ' + (weekData.noteCount || 0) + ' 則，待回覆 ' + (weekData.pendingCount || 0) + ' 則' }),
+          list.map(function (s) {
+            return el('button', {
+              class: 'staff-sum-row' + (filterId === s.staffId ? ' is-on' : ''),
+              type: 'button',
+              onclick: function () {
+                filterId = filterId === s.staffId ? '' : s.staffId;
+                refresh();
+              }
+            },
+              el('span', { class: 'staff-sum-name', text: s.staffName || s.staffId }),
+              el('span', { class: 'staff-sum-meta', text: s.noteCount + ' 則' + (s.pendingCount ? '｜待回覆 ' + s.pendingCount : '') })
+            );
+          })
+        );
+      }
+
+      function weekNotesFeed() {
+        var notes = ((weekData && weekData.notes) || []).filter(function (n) {
+          return cardPassesFilter(filterMode, n, 'note');
+        });
+        if (!notes.length) {
+          return el('div', { class: 'empty', text: filterMode ? '目前篩選條件下沒有符合的紀錄。' : '這一週還沒有工作日誌。' });
+        }
+        var feed = [];
+        var last = '';
+        var rh = replyHandlers();
+        var counts = {};
+        notes.forEach(function (n) { counts[n.date] = (counts[n.date] || 0) + 1; });
+        notes.forEach(function (n) {
+          if (n.date !== last) {
+            last = n.date;
+            feed.push(el('div', { class: 'section-title' },
+              el('span', { text: mdLabel(n.date) + '（' + weekdayLabel(n.date) + '）' }),
+              el('span', { class: 'count', text: counts[n.date] + ' 則' })
+            ));
+          }
+          feed.push(journalCard(n, Object.assign({ highlight: isHighlight('note', n) }, rh)));
+        });
+        return el('div', { class: 'today-feed' }, feed);
+      }
+
+      function renderWeek(headExtra) {
+        var wr = weekBounds(viewDate, ctx.today());
+        var kids = headExtra.slice();
+        if (loading) kids.push(SD.loadingNote(weekData ? '更新中…' : '讀取中…'));
+        if (weekError && !weekData) {
+          kids.push(el('div', { class: 'banner', text: weekErrorText(weekError) }));
+          kids.push(el('p', { class: 'hint', text: '查一天不受影響，可先改回「查一天」繼續看單日總結。' }));
+        } else if (weekError && weekData) {
+          kids.push(el('div', { class: 'banner', text: '更新失敗：' + (weekError.message || '請稍後再試') }));
+        }
+        if (!weekData && !weekError) {
+          kids.push(SD.skeleton(5));
+        }
+        if (weekData) {
+          var bar = inboxBar();
+          if (bar) kids.push(bar);
+          kids.push(el('div', { class: 'section-title', text: '本週誰填了日誌' }));
+          kids.push(staffSummaryCard());
+          if ((weekData.notes || []).length) {
+            kids.push(el('div', { class: 'section-title' },
+              el('span', { text: '本週工作日誌' }),
+              el('span', { class: 'count', text: (weekData.noteCount || 0) + ' 則' })
+            ));
+            kids.push(weekNotesFeed());
+          }
+          if (wr.toDate === ctx.today() && (!filterId || filterId === me.staffId)) {
+            kids.push(el('div', { class: 'section-title', text: '我的每日工作日誌' }));
+            kids.push(el('p', { class: 'check-hint', text: '選填，不強制；寫下的是今天的日誌，今天已填過也可以再新增一筆。' }));
+            kids.push(el('div', { class: 'card', id: 'daily-note-card' },
+              el('textarea', { class: 'textarea', id: 'daily-note', maxlength: '2000', placeholder: '今天的狀況、待跟進重點…（新增一筆）', oninput: function (e) { note = e.target.value; noteDirty = true; } }, note || ''),
+              el('div', { class: 'banner is-hidden', id: 'note-err', style: { marginTop: '12px' } }),
+              el('button', { class: 'btn btn-primary btn-block', type: 'button', id: 'save-note', style: { marginTop: '12px' }, text: journalButtonLabel(), onclick: saveNote })
+            ));
+          }
+        }
+        SD.setApp([
+          SD.topbar(me),
+          SD.pageHead('工作日誌（週）', weekLabel(wr.fromDate, wr.toDate), SD.ICO.cal),
+          el('div', { class: 'wrap' }, kids)
+        ]);
+        afterRender();
+      }
+
       function render() {
-        var headExtra = [SD.kindSwitch(kind, switchKind)];
+        var showWeekTools = isMgr && scope === 'store';
+        var headExtra = [];
+        if (!(showWeekTools && rangeMode === 'week')) {
+          headExtra.push(SD.kindSwitch(kind, switchKind));
+        }
         if (isMgr) {
           headExtra.push(el('div', { class: 'tabs' },
             el('button', { class: 'tab' + (scope === 'store' ? ' is-on' : ''), type: 'button', text: '全店', onclick: function () { scope = 'store'; filterId = ''; refresh(); } }),
-            el('button', { class: 'tab' + (scope === 'self' ? ' is-on' : ''), type: 'button', text: '個人', onclick: function () { scope = 'self'; filterId = me.staffId; refresh(); } })
+            el('button', { class: 'tab' + (scope === 'self' ? ' is-on' : ''), type: 'button', text: '個人', onclick: function () { scope = 'self'; filterId = me.staffId; if (rangeMode === 'week') { rangeMode = 'day'; syncUrl(); } refresh(); } })
           ));
           if (scope === 'store') {
             var sel = el('select', { class: 'select', onchange: function (e) { filterId = e.target.value; refresh(); } });
@@ -418,18 +668,22 @@
             });
             sel.value = filterId;
             headExtra.push(el('div', { class: 'field' }, el('label', { class: 'label', text: '篩選業務' }), sel));
+            var nav = dateNav();
+            if (nav) headExtra.push(nav);
           }
         }
 
         var showStaff = isMgr && !(scope === 'self' && (filterId === me.staffId || !filterId));
         if (isMgr && scope === 'store' && !filterId) showStaff = true;
 
+        if (showWeekTools && rangeMode === 'week') { renderWeek(headExtra); return; }
+
         if (kind === 'buy') { renderBuy(headExtra, showStaff); afterRender(); return; }
 
         if (!summary) {
           SD.setApp([
             SD.topbar(me),
-            SD.pageHead('今日總結', 'Today', SD.ICO.cal),
+            SD.pageHead('今日總結', viewDate === ctx.today() ? 'Today' : viewDate, SD.ICO.cal),
             el('div', { class: 'wrap' }, headExtra, SD.loadingNote('讀取中…'), SD.skeleton(5))
           ]);
           return;
@@ -484,7 +738,7 @@
 
         SD.setApp([
           SD.topbar(me),
-          SD.pageHead(isMgr && scope === 'store' && !filterId ? '今日總結（全店）' : '今日總結', 'Today', SD.ICO.cal),
+          SD.pageHead(isMgr && scope === 'store' && !filterId ? '今日總結（全店）' : '今日總結', viewDate === ctx.today() ? 'Today' : viewDate, SD.ICO.cal),
           el('div', { class: 'wrap' }, kids)
         ]);
         afterRender();
@@ -554,10 +808,33 @@
         var my = ++seq;
         var name = cacheName();
         var cached = ctx.cacheGet(name);
+        var forKind = kind;
+        var forRange = rangeMode;
+        if (forRange === 'week') {
+          weekError = null;
+          if (cached) applyWeek(cached);
+          else weekData = null;
+          loading = true;
+          renderKeepFocus();
+          try {
+            var weekRes = await fetchData();
+            ctx.cacheSet(name, weekRes);
+            if (my !== seq) return;
+            applyWeek(weekRes);
+            loading = false;
+            renderKeepFocus();
+          } catch (err) {
+            if (my !== seq) return;
+            loading = false;
+            weekError = err;
+            renderKeepFocus();
+            if (weekData) ctx.toast('更新失敗：' + (err.message || '請稍後再試'));
+          }
+          return;
+        }
         summary = null;
         buyData = null;
         buyUpdating = false;
-        var forKind = kind;
         if (cached) { if (forKind === 'buy') buyData = cached; else apply(cached); }
         loading = true;
         renderKeepFocus();

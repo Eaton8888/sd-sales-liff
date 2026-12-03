@@ -1148,3 +1148,63 @@ img, svg { display: block; }
 .inbox-bar {
   scroll-margin-top: calc(var(--header-h) + 12px);
 }
+
+/* 今日總結：管理員／老闆查一天／查一週 */
+.range-panel { margin: 0 0 8px; }
+.range-switch { margin-top: 0; }
+.date-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.date-nav .btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.date-nav .input {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+.week-range {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+.staff-sum { padding: 12px 14px; }
+.staff-sum-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.03);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.staff-sum-row.is-on {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.16);
+}
+.staff-sum-name { font-weight: 700; }
+.staff-sum-meta {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.staff-sum-row.is-on .staff-sum-meta { color: #fff; }

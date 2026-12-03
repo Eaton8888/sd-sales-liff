@@ -68,6 +68,18 @@
     var m = dt.getMonth() + 1;
     return dt.getFullYear() + '-' + (m < 10 ? '0' : '') + m;
   }
+  function shiftDay(ymd, n) {
+    var p = String(ymd).split('-');
+    var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n));
+    return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2);
+  }
+  function daysInclusive(fromDate, toDate) {
+    var a = String(fromDate).split('-');
+    var b = String(toDate).split('-');
+    var d1 = Date.UTC(Number(a[0]), Number(a[1]) - 1, Number(a[2]));
+    var d2 = Date.UTC(Number(b[0]), Number(b[1]) - 1, Number(b[2]));
+    return Math.round((d2 - d1) / 86400000) + 1;
+  }
   function pct(n) {
     if (n == null || isNaN(n)) return '—';
     return (Math.round(n * 1000) / 10).toFixed(1).replace(/\.0$/, '') + '%';
@@ -313,9 +325,26 @@
     fillMonth(prev, 16, 'SD002', '陳美玲', ['成交', '下訂', '再約', '考慮中', '未成交', '成交']);
     fillMonth(prev, 50, 'SD003', '黃志偉', ['未成交', '考慮中', '再約', '未成交', '考慮中', '下訂']);
 
+    var d1 = shiftDay(today, -1);
+    var d3 = shiftDay(today, -3);
+    var monOff = (function () {
+      var p = today.split('-');
+      var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+      return (dt.getUTCDay() + 6) % 7;
+    })();
+    var thisMon = shiftDay(today, -monOff);
+    var prevMon = shiftDay(thisMon, -7);
+    var prevWed = shiftDay(prevMon, 2);
+    var prevFri = shiftDay(prevMon, 4);
     var notes = [
       { date: today, staffId: 'SD001', staffName: '王小明', note: '下午現場客人偏多，Macan 詢問度高。已跟進王先生週末試乘。', createdAt: today + ' 17:10:00' },
-      { date: today, staffId: 'SD002', staffName: '陳美玲', note: 'GLB 下訂一筆，需注意交車時程。', createdAt: today + ' 16:40:00' }
+      { date: today, staffId: 'SD002', staffName: '陳美玲', note: 'GLB 下訂一筆，需注意交車時程。', createdAt: today + ' 16:40:00' },
+      { date: d1, staffId: 'SD001', staffName: '王小明', note: '昨日主攻現場賞車，兩組客人考慮中。', createdAt: d1 + ' 18:00:00' },
+      { date: d1, staffId: 'SD003', staffName: '黃志偉', note: '收車詢問一通，已約本週估車。', createdAt: d1 + ' 17:20:00', managerReply: '好，估車前先對里程與備件。', managerReplyBy: '林主管', managerReplyAt: d1 + ' 19:00:00' },
+      { date: d3, staffId: 'SD002', staffName: '陳美玲', note: '庫存詢問偏休旅，已回覆兩位客人。', createdAt: d3 + ' 16:15:00' },
+      { date: prevWed, staffId: 'SD001', staffName: '王小明', note: '上週三例行跟進，兩位再約週末。', createdAt: prevWed + ' 17:40:00' },
+      { date: prevFri, staffId: 'SD004', staffName: '張大同', note: '上週五現場較少，已電話回訪一組。', createdAt: prevFri + ' 16:50:00' },
+      { date: prevFri, staffId: 'SD002', staffName: '陳美玲', note: '交車前檢查已完成。', createdAt: prevFri + ' 18:10:00', managerReply: '收到，辛苦了。', managerReplyBy: '林主管', managerReplyAt: prevFri + ' 19:30:00' }
     ];
     var goals = [
       { month: month, staffId: 'SD001', staffName: '王小明', visitGoal: 20, orderGoal: 4, dealGoal: 2 },
@@ -428,7 +457,7 @@
     if (params.get('disabled') === '1') {
       throw apiError('此帳號已停用，請聯絡主管。', 'DISABLED');
     }
-    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || /Buy$|^buy/.test(action))) {
+    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || /Buy$|^buy/.test(action))) {
       throw apiError('未知的操作。', 'UNKNOWN_ACTION'); // 模擬尚未重新部署的舊後端
     }
     var db = store();
@@ -603,7 +632,53 @@
       }
       return out;
     }
+    if (action === 'listDailyNotesRange') {
+      if (!isManagerRole(me.role)) throw apiError('沒有權限回覆。', 'FORBIDDEN');
+      var fromDate = String(payload.fromDate == null ? '' : payload.fromDate).trim();
+      var toDate = String(payload.toDate == null ? '' : payload.toDate).trim();
+      if (!fromDate) throw apiError('請填寫起始日期。', 'VALIDATION');
+      if (!toDate) throw apiError('請填寫結束日期。', 'VALIDATION');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw apiError('起始日期格式須為 YYYY-MM-DD。', 'VALIDATION');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(toDate)) throw apiError('結束日期格式須為 YYYY-MM-DD。', 'VALIDATION');
+      if (fromDate > toDate) throw apiError('起始日期不可晚於結束日期。', 'VALIDATION');
+      if (toDate > todayStr()) throw apiError('不可查詢未來日期。', 'VALIDATION');
+      if (daysInclusive(fromDate, toDate) > 31) throw apiError('查詢區間最長 31 天。', 'VALIDATION');
+      var fidR = String(payload.staffId || '').trim();
+      var rangeNotes = db.notes.filter(function (n) {
+        if (!n.date || n.date < fromDate || n.date > toDate) return false;
+        if (fidR && n.staffId !== fidR) return false;
+        return true;
+      }).slice().sort(function (a, b) {
+        if (a.date < b.date) return 1;
+        if (a.date > b.date) return -1;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+      var byStaff = {};
+      var order = [];
+      var pendingCount = 0;
+      rangeNotes.forEach(function (n) {
+        var sid = n.staffId || '';
+        if (!byStaff[sid]) {
+          byStaff[sid] = { staffId: sid, staffName: n.staffName || '', noteCount: 0, pendingCount: 0 };
+          order.push(sid);
+        }
+        byStaff[sid].noteCount += 1;
+        var pending = !!(n && String(n.note || '').trim()) && !String((n && n.managerReply) || '').trim();
+        if (pending) {
+          byStaff[sid].pendingCount += 1;
+          pendingCount += 1;
+        }
+      });
+      var staffSummary = order.map(function (id) { return byStaff[id]; });
+      staffSummary.sort(function (a, b) {
+        if (b.pendingCount !== a.pendingCount) return b.pendingCount - a.pendingCount;
+        if (b.noteCount !== a.noteCount) return b.noteCount - a.noteCount;
+        return String(a.staffName || '').localeCompare(String(b.staffName || ''));
+      });
+      return { fromDate: fromDate, toDate: toDate, notes: rangeNotes, staffSummary: staffSummary, noteCount: rangeNotes.length, pendingCount: pendingCount };
+    }
     if (action === 'replyDailyNote' || action === 'replyVisitNote' || action === 'replyBuyNote') {
+
       if (!isManagerRole(me.role)) throw apiError('沒有權限回覆。', 'FORBIDDEN');
       var replyText = String(payload.reply == null ? '' : payload.reply).trim();
       if (!replyText) throw apiError('請填寫回覆內容。', 'VALIDATION');
