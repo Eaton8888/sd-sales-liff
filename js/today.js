@@ -173,11 +173,32 @@
     return true;
   }
 
+  /** 本頁網址：保留模擬模式等參數，換掉 view（其餘深層連結參數清掉）。 */
+  function pageHref(set) {
+    var q = new URLSearchParams(location.search);
+    ['liff.state', 'view', 'tab', 'date', 'focus', 'id', 'staffId', 'scope', 'range', 'mode'].forEach(function (k) { q.delete(k); });
+    Object.keys(set).forEach(function (k) { q.set(k, set[k]); });
+    var qs = q.toString();
+    return location.pathname + (qs ? '?' + qs : '');
+  }
+
+  function shiftEntry() {
+    return SD.el('a', { class: 'shift-entry', href: pageHref({ view: 'shift' }) },
+      SD.svg(SD.ICO.cal, 'ico'),
+      SD.el('span', { text: '我的班表' }),
+      SD.svg(SD.ICO.chevR, 'ico')
+    );
+  }
+
   SD.start({
     page: 'today',
     liffId: (window.SD_CONFIG || {}).liffIds.today,
     onReady: async function (ctx) {
       var me = ctx.me;
+      // 班表：?view=shift（沿用今日總結的 LIFF，不需另外註冊）
+      if (SD.qp('view') === 'shift' && SD.Shift) {
+        return SD.Shift.mount(ctx, { back: pageHref({}) });
+      }
       var isMgr = SD.isManagerRole(me.role);
       var kind = SD.initialKind();
       var buyData = null;
@@ -651,7 +672,7 @@
 
       function render() {
         var showWeekTools = isMgr && scope === 'store';
-        var headExtra = [];
+        var headExtra = [shiftEntry()];
         if (!(showWeekTools && rangeMode === 'week')) {
           headExtra.push(SD.kindSwitch(kind, switchKind));
         }

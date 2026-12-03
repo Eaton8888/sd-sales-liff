@@ -457,7 +457,7 @@
     if (params.get('disabled') === '1') {
       throw apiError('此帳號已停用，請聯絡主管。', 'DISABLED');
     }
-    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || /Buy$|^buy/.test(action))) {
+    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || action === 'listMyShifts' || action === 'listShiftsByDate' || /Buy$|^buy/.test(action))) {
       throw apiError('未知的操作。', 'UNKNOWN_ACTION'); // 模擬尚未重新部署的舊後端
     }
     var db = store();
@@ -631,6 +631,64 @@
         out.dailyNoteMeta = latest || null;
       }
       return out;
+    }
+    if (action === 'listMyShifts' || action === 'listShiftsByDate') {
+      // 模擬班表：全部是虛構資料（依日期規律輪替），?noshift=1 模擬班表尚無資料
+      var SHIFT_NAMES = db.staff.map(function (s) { return s.name; }).concat(['測試甲']);
+      var SHIFT_PLAN = ['休息日', 'A正值班', 'B副值班', 'C副值班', '業務待班', 'A正值班', '業務待班'];
+      var SHIFT_TIME = { 'A': '09:00-19:00', 'B': '12:00-21:00', 'C': '13:00-22:00', '業': '10:00-19:00' };
+      var sgKey = function (sh) { return sh.indexOf('特休') > -1 ? 'LEAVE' : sh.indexOf('休') > -1 ? 'OFF' : sh.indexOf('待班') > -1 ? 'WAIT' : sh.charAt(0); };
+      var sDow = function (ymd) { var q = ymd.split('-'); return new Date(Date.UTC(+q[0], +q[1] - 1, +q[2])).getUTCDay(); };
+      var sIdx = function (ymd) { var q = ymd.split('-'); return Math.round(Date.UTC(+q[0], +q[1] - 1, +q[2]) / 86400000); };
+      var ZH = ['日', '一', '二', '三', '四', '五', '六'];
+      var shiftRow = function (name, pi, ymd) {
+        var n = sIdx(ymd);
+        var sh = (n + pi * 2) % 19 === 0 ? '特休' : SHIFT_PLAN[(n + pi * 2) % 7];
+        var g = sgKey(sh);
+        var time = g === 'OFF' || g === 'LEAVE' ? '' : (SHIFT_TIME[sh.charAt(0)] || '');
+        return { date: ymd, weekday: ZH[sDow(ymd)], name: name, shift: sh, group: g, time: time, note: (n + pi) % 17 === 0 && time ? '外展支援' : '' };
+      };
+      var ymdOk = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(v); };
+      var sAdd = function (ymd, k) { var q = ymd.split('-'); var dt = new Date(Date.UTC(+q[0], +q[1] - 1, +q[2] + k)); return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2); };
+      var sToday = todayStr();
+      if (action === 'listMyShifts') {
+        var sf = String(payload.fromDate || '').trim(), st = String(payload.toDate || '').trim();
+        if (!sf && !st) { var mon = sAdd(sToday, -((sDow(sToday) + 6) % 7)); sf = mon; st = sAdd(mon, 6); }
+        if (sf && !st) st = sAdd(sf, 6);
+        if (!sf && st) sf = sAdd(st, -6);
+        if (!ymdOk(sf) || !ymdOk(st)) throw apiError('日期格式須為 YYYY-MM-DD。', 'VALIDATION');
+        if (sf > st) throw apiError('起始日期不可晚於結束日期。', 'VALIDATION');
+        if (daysInclusive(sf, st) > 62) throw apiError('查詢區間最長 62 天。', 'VALIDATION');
+        var mineOut = { fromDate: sf, toDate: st, today: sToday, staffName: me.name, available: true, matched: true, message: '', shifts: [] };
+        if (params.get('noshift') === '1') { mineOut.available = false; mineOut.matched = false; mineOut.message = '尚未建立班表，請洽主管。'; return mineOut; }
+        var pi0 = SHIFT_NAMES.indexOf(me.name);
+        if (pi0 < 0) { mineOut.matched = false; mineOut.message = '班表上找不到你的姓名，請洽主管確認姓名是否一致。'; return mineOut; }
+        for (var dd = sf; dd <= st; dd = sAdd(dd, 1)) {
+          if (sIdx(dd) < sIdx(sToday) - 40 || sIdx(dd) > sIdx(sToday) + 45) continue; // 模擬：只有近期有班表
+          mineOut.shifts.push(shiftRow(me.name, pi0, dd));
+        }
+        if (!mineOut.shifts.length) mineOut.message = '這段期間沒有排班資料。';
+        return mineOut;
+      }
+      if (!isManagerRole(me.role)) throw apiError('只有管理員可以查看全店班表。', 'FORBIDDEN');
+      var sdate = String(payload.date || '').trim() || sToday;
+      if (!ymdOk(sdate)) throw apiError('日期格式須為 YYYY-MM-DD。', 'VALIDATION');
+      var KEYS = [['A', 'A正值班'], ['B', 'B副值班'], ['C', 'C副值班'], ['WAIT', '業務待班'], ['OFF', '休息'], ['LEAVE', '特休']];
+      var groups = KEYS.map(function (k) { return { key: k[0], label: k[1], count: 0, members: [] }; });
+      var total = 0;
+      var inRange = sIdx(sdate) >= sIdx(sToday) - 40 && sIdx(sdate) <= sIdx(sToday) + 45;
+      if (params.get('noshift') !== '1' && inRange) {
+        SHIFT_NAMES.forEach(function (nm, i) {
+          var r = shiftRow(nm, i, sdate);
+          groups.forEach(function (g) { if (g.key === r.group) { g.members.push({ name: r.name, shift: r.shift, time: r.time, note: r.note }); g.count++; total++; } });
+        });
+      }
+      return {
+        date: sdate, weekday: ZH[sDow(sdate)], today: sToday, available: params.get('noshift') !== '1', total: total,
+        workingCount: groups[0].count + groups[1].count + groups[2].count + groups[3].count,
+        message: params.get('noshift') === '1' ? '尚未建立班表，請洽主管。' : (total ? '' : '這一天沒有班表資料。'),
+        groups: groups
+      };
     }
     if (action === 'listDailyNotesRange') {
       if (!isManagerRole(me.role)) throw apiError('沒有權限回覆。', 'FORBIDDEN');
