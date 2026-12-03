@@ -1,7 +1,7 @@
 /* SD上達_業務系統｜v8 工作台樣式（只在 /app/ 載入） */
 :root {
-  --shift: #22B8CF;          /* 班表專用：青色，與賣車紅、收車綠區分 */
-  --shift-rgb: 34, 184, 207;
+  --shift: #FF922B;          /* 班表專用：橘色，與賣車紅、收車綠區分 */
+  --shift-rgb: 255, 146, 43;
   --nav-h: 62px;
 }
 body.wb { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); }
@@ -35,13 +35,13 @@ body.wb { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
 .wb-nav-item .ico svg { width: 100%; height: 100%; }
 .wb-nav-item.is-on { color: #fff; }
 .wb-nav-item.is-on .ico { color: var(--accent); }
-.wb-nav-item.is-shift { color: #22B8CF; }            /* 班表永遠是青色，一眼可辨 */
-.wb-nav-item.is-shift.is-on { color: #22B8CF; }
-.wb-nav-item.is-shift.is-on .ico { color: #22B8CF; }
+.wb-nav-item.is-shift { color: #FF922B; }            /* 班表永遠是橘色，一眼可辨 */
+.wb-nav-item.is-shift.is-on { color: #FF922B; }
+.wb-nav-item.is-shift.is-on .ico { color: #FF922B; }
 
-/* 班表頁：主色換成青色 */
-.wb-view-shift { --accent: #22B8CF; --accent-2: #2BC4DA; --accent-soft: #6FD6E6; --accent-rgb: 34, 184, 207; --accent-on: #04181c; }
-.wb-view-shift .page-head .ico { color: #22B8CF; }
+/* 班表頁：主色換成橘色 */
+.wb-view-shift { --accent: #FF922B; --accent-2: #FFA24D; --accent-soft: #FFC078; --accent-rgb: 255, 146, 43; --accent-on: #1f1000; }
+.wb-view-shift .page-head .ico { color: #FF922B; }
 
 /* 首頁 */
 .wb-home { padding-top: 14px; }
@@ -51,11 +51,11 @@ body.wb { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
 .wb-shift-row {
   display: flex; align-items: center; gap: 10px; text-decoration: none; color: #fff;
   padding: 12px 14px; border-radius: 12px; margin: 0 0 14px;
-  background: rgba(34, 184, 207, 0.12); border: 1px solid rgba(34, 184, 207, 0.55); border-left: 5px solid #22B8CF;
+  background: rgba(255, 146, 43, 0.12); border: 1px solid rgba(255, 146, 43, 0.55); border-left: 5px solid #FF922B;
 }
-.wb-shift-row > .ico { width: 22px; height: 22px; color: #22B8CF; flex: 0 0 auto; }
+.wb-shift-row > .ico { width: 22px; height: 22px; color: #FF922B; flex: 0 0 auto; }
 .wb-shift-row .ico svg { width: 100%; height: 100%; }
-.wb-shift-k { color: #6FD6E6; font-size: 13px; font-weight: 700; letter-spacing: .06em; flex: 0 0 auto; }
+.wb-shift-k { color: #FFC078; font-size: 13px; font-weight: 700; letter-spacing: .06em; flex: 0 0 auto; }
 .wb-shift-v { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-shift-t { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .wb-row-go { width: 18px; height: 18px; color: var(--dim); flex: 0 0 auto; }

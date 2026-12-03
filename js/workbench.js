@@ -1,7 +1,7 @@
 /* SD上達_業務系統｜v8 單一工作台（/app/）
  * - 用 #hash 切頁：#home #report #buy #stock #journal #month #shift #help；切頁不重載、不重新 liff.init
  * - 各頁沿用既有模組（report／buy／stock／today／month／shift），畫在工作台自己的容器
- * - 底部導覽：首頁／回報／在庫／班表／本月（班表用青色，與賣車紅、收車綠區分） */
+ * - 底部導覽：首頁／回報／在庫／班表／本月（班表用橘色，與賣車紅、收車綠區分） */
 (function (global) {
   var SD = global.SD;
   var el = SD.el;
