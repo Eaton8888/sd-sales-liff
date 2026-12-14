@@ -5,7 +5,8 @@
  * - 快取鍵由 app.js 決定：LINE 使用者＋角色＋資料名 */
 (function (global) {
   var SD = global.SD;
-  var READ = { me: 1, options: 1, listToday: 1, todaySummary: 1, listDailyNotesRange: 1, listMyShifts: 1, listShiftsByDate: 1, listVisitsRange: 1, listBuysRange: 1, monthStats: 1, inventory: 1, buyToday: 1, buyMonth: 1 };
+  var READ = { me: 1, options: 1, listToday: 1, todaySummary: 1, listDailyNotesRange: 1, listMyShifts: 1, listShiftsByDate: 1, listVisitsRange: 1, listBuysRange: 1, monthStats: 1, inventory: 1, buyToday: 1, buyMonth: 1, locateRecord: 1, listStaffMessages: 1 };
+  var NO_BUMP = { sendStaffMessage: 1, markStaffMessagesRead: 1 }; // 主管留言：不影響其他頁，不必讓別頁重畫
   var TTL = { inventory: 300000, options: 600000 };
   var DEFAULT_TTL = 90000;
   var memo = {};      // key → { ts, action, payload, data }
@@ -60,7 +61,7 @@
     }
     if (action === 'batch') return batch(payload.calls || []);
     return SD.rawApi(action, payload).then(function (res) {
-      version++;
+      if (!NO_BUMP[action]) version++;
       try { afterWrite(action, payload, res); } catch (e) { console.warn('[wb] 局部更新失敗，改為重新讀取', e); memo = {}; }
       emit({ type: 'write', action: action });
       return res;
@@ -302,6 +303,7 @@
     if (action === 'saveDailyNote') { if (res && res.date) patchNote(res); return; }
     if (action === 'replyVisitNote' || action === 'replyBuyNote' || action === 'replyDailyNote') { patchReply(action, payload, res); return; }
     if (action === 'bind' || action === 'register') return;
+    if (NO_BUMP[action]) { dropKeys('listStaffMessages'); return; }
     memo = {}; // 不認得的寫入：全部重新讀
   }
 

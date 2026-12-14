@@ -1136,6 +1136,18 @@ img, svg { display: block; }
 .reply-actions { display: flex; gap: 8px; margin-top: 10px; }
 .reply-actions .btn { flex: 1; min-height: 44px; }
 .note-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+/* v7.7 主管留言 */
+.jr-msg { margin: 0 0 12px; }
+.msg-open { min-height: 44px; border-color: rgba(var(--accent-rgb), 0.55); color: #fff; }
+.msg-compose { margin: 0 0 10px; }
+.msg-compose .textarea { min-height: 96px; }
+.msg-notice { margin: 0 0 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: rgba(61, 220, 151, 0.08); border: 1px solid rgba(61, 220, 151, 0.35); color: var(--text); font-size: 13px; line-height: 1.5; }
+.msg-card { border-left: 3px solid var(--accent); }
+.msg-new { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; }
+.msg-read { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255, 90, 102, .6); color: #FF8A94; }
+.msg-read.is-read { border-color: rgba(61, 220, 151, 0.5); color: var(--ok); }
+.msg-card.is-focus { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(var(--accent-rgb), 0.28); border-color: var(--accent); }
+.msg-section, .jr-msg { scroll-margin-top: calc(var(--header-h) + 12px); }
 .visit.is-focus,
 .note-card.is-focus {
   box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(var(--accent-rgb), 0.28);

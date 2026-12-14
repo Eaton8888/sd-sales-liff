@@ -328,6 +328,9 @@
     fillMonth(prev, 10, 'SD001', '王小明', ['再約', '考慮中', '成交', '未成交', '下訂', '再約']);
     fillMonth(prev, 16, 'SD002', '陳美玲', ['成交', '下訂', '再約', '考慮中', '未成交', '成交']);
     fillMonth(prev, 50, 'SD003', '黃志偉', ['未成交', '考慮中', '再約', '未成交', '考慮中', '下訂']);
+    /* v7.7：過去日期、有客戶備註的看車（給「查看並回覆」深層連結測試用；虛構資料） */
+    var dPast = shiftDay(today, -5);
+    visits.push(V('V' + dPast.replace(/-/g, '') + '-0099', 'SD002', '陳美玲', dPast, dPast + ' 15:30:00', '範例客戶甲', '', 'FB廣告', 'Lexus RX350', '', '200–250萬', 'A', '考慮中', '', '客人想再看一次內裝，週末帶家人來。'));
 
     var d1 = shiftDay(today, -1);
     var d3 = shiftDay(today, -3);
@@ -373,6 +376,9 @@
       B('P' + tid + '-0003', 'SD002', '陳美玲', today, today + ' 15:40:00', '範例賣方丙', '過路客', 'BMW 320i', '2018', 6.1, 95, 88, 'A', 'od', '', '', ''),
       B('P' + tid + '-0004', 'SD002', '陳美玲', today, today + ' 16:20:00', '範例賣方丁', '其他', 'Honda Fit', '2017', 8.0, 40, 35, 'C', '', '未成交', '', '【來源】只填來源')
     ];
+    buys.push(B('P' + dPast.replace(/-/g, '') + '-0099', 'SD002', '陳美玲', dPast, dPast + ' 16:10:00', '範例賣方戊', '8891', 'Toyota Camry', '2018', 7.2, 70, 62, 'B', '', '考慮中', '', '賣方想再議價，週末再聯絡。'));
+    var d2m = shiftDay(today, -2);
+    var messages = [{ messageId: 'M' + d2m.replace(/-/g, '') + '-0001', date: d2m, staffId: 'SD002', staffName: '陳美玲', text: '上週的試乘客戶記得這週回電確認，結果在日誌補一下。', byName: '林主管', createdAt: d2m + ' 09:30:00', readAt: d2m + ' 10:05:00' }];
     goals.forEach(function (g) { g.buyVisitGoal = 8; g.buyOrderGoal = 3; g.buyDealGoal = 2; });
     function withReply(o) {
       if (o.managerReply == null) o.managerReply = '';
@@ -383,7 +389,7 @@
     visits.forEach(withReply);
     buys.forEach(withReply);
     notes.forEach(withReply);
-    return { staff: staff, options: options, visits: visits, buys: buys, notes: notes, goals: goals, seq: 4 };
+    return { staff: staff, options: options, visits: visits, buys: buys, notes: notes, goals: goals, messages: messages, seq: 4 };
   }
 
   var mockStore = null;
@@ -469,7 +475,7 @@
     if (params.get('disabled') === '1') {
       throw apiError('此帳號已停用，請聯絡主管。', 'DISABLED');
     }
-    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || action === 'listMyShifts' || action === 'listShiftsByDate' || action === 'listVisitsRange' || action === 'listBuysRange' || /Buy$|^buy/.test(action))) {
+    if (params.get('oldapi') === '1' && (action === 'batch' || action === 'inventory' || action === 'listDailyNotesRange' || action === 'listMyShifts' || action === 'listShiftsByDate' || action === 'listVisitsRange' || action === 'listBuysRange' || action === 'locateRecord' || action === 'listStaffMessages' || action === 'sendStaffMessage' || action === 'markStaffMessagesRead' || /Buy$|^buy/.test(action))) {
       throw apiError('未知的操作。', 'UNKNOWN_ACTION'); // 模擬尚未重新部署的舊後端
     }
     var db = store();
@@ -821,6 +827,64 @@
       var kind = action === 'replyDailyNote' ? 'note' : (action === 'replyVisitNote' ? 'visit' : 'buy');
       recordManagerNotify(staffReplyNotifyFlex(kind, target, me.name), 'staff');
       return Object.assign({}, target);
+    }
+    if (action === 'locateRecord') {
+      var lk = String(payload.kind || '').trim(), lid = String(payload.id || '').trim();
+      if (lk !== 'visit' && lk !== 'buy') throw apiError('紀錄類型不正確。', 'VALIDATION');
+      if (!lid) throw apiError('缺少紀錄編號。', 'VALIDATION');
+      var lrec = (lk === 'buy' ? db.buys : db.visits).filter(function (x) { return (lk === 'buy' ? x.buyId : x.visitId) === lid; })[0];
+      if (!lrec || (!isManagerRole(me.role) && lrec.staffId !== me.staffId)) throw apiError('找不到這筆紀錄。', 'NOT_FOUND');
+      return { kind: lk, id: lid, date: lk === 'buy' ? lrec.buyDate : lrec.visitDate };
+    }
+    if (action === 'sendStaffMessage') {
+      if (!isManagerRole(me.role)) throw apiError('沒有權限留言給業務。', 'FORBIDDEN');
+      var msId = String(payload.staffId || '').trim();
+      if (!msId) throw apiError('請選擇要留言的業務。', 'VALIDATION');
+      var msText = String(payload.text == null ? '' : payload.text).trim();
+      if (!msText) throw apiError('請填寫留言內容。', 'VALIDATION');
+      if (msText.length > 2000) throw apiError('留言請精簡在 2000 字以內。', 'VALIDATION');
+      var msTarget = db.staff.filter(function (x) { return x.staffId === msId; })[0];
+      if (!msTarget || msTarget.status !== '啟用') throw apiError('找不到這位業務，或帳號尚未啟用。', 'NOT_FOUND');
+      if (msTarget.staffId === me.staffId) throw apiError('不能留言給自己。', 'VALIDATION');
+      db.messages = db.messages || [];
+      var msDate = todayStr();
+      var msPrefix = 'M' + msDate.replace(/-/g, '') + '-';
+      var msMax = 0;
+      db.messages.forEach(function (x) { if (x.messageId.indexOf(msPrefix) === 0) msMax = Math.max(msMax, parseInt(x.messageId.slice(msPrefix.length), 10) || 0); });
+      var msRec = { messageId: msPrefix + String(msMax + 1).padStart(4, '0'), date: msDate, staffId: msTarget.staffId, staffName: msTarget.name, text: msText, byName: me.name, createdAt: nowStr(), readAt: '' };
+      db.messages.unshift(msRec);
+      var msPushed = !!msTarget.boundAt; // 模擬：沒綁定 LINE（boundAt 空）就只存檔
+      if (msPushed) recordManagerNotify(staffMessageFlex(msRec, me.name), 'staff');
+      return { message: Object.assign({}, msRec), pushed: msPushed, pushStatus: msPushed ? 'sent' : 'unbound' };
+    }
+    if (action === 'listStaffMessages') {
+      db.messages = db.messages || [];
+      var lsMgr = isManagerRole(me.role);
+      var lsId = String(payload.staffId || '').trim();
+      if (!lsMgr) {
+        if (lsId && lsId !== me.staffId) throw apiError('只能查看自己的留言。', 'FORBIDDEN');
+        lsId = me.staffId;
+      }
+      var lsDays = parseInt(payload.days, 10);
+      if (isNaN(lsDays) || lsDays < 1) lsDays = 7;
+      if (lsDays > 62) lsDays = 62;
+      var lsFrom = shiftDay(todayStr(), -(lsDays - 1));
+      var lsMsgs = db.messages.filter(function (x) { return x.date >= lsFrom && x.date <= todayStr() && (!lsId || x.staffId === lsId); })
+        .sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : (a.messageId < b.messageId ? 1 : -1); })
+        .map(function (x) { return Object.assign({}, x); });
+      var lsOut = { fromDate: lsFrom, toDate: todayStr(), days: lsDays, staffId: lsId, messages: lsMsgs, total: lsMsgs.length,
+        unreadCount: lsMsgs.filter(function (x) { return x.staffId === me.staffId && !x.readAt; }).length };
+      if (lsMgr) {
+        lsOut.staffList = db.staff.filter(function (x) { return x.status === '啟用' && (x.role === '業務' || x.role === '超級業務') && x.staffId !== me.staffId; })
+          .map(function (x) { return { staffId: x.staffId, name: x.name, bound: !!x.boundAt }; });
+      }
+      return lsOut;
+    }
+    if (action === 'markStaffMessagesRead') {
+      db.messages = db.messages || [];
+      var mkAt = nowStr(), mkN = 0;
+      db.messages.forEach(function (x) { if (x.staffId === me.staffId && !x.readAt) { x.readAt = mkAt; mkN++; } });
+      return { marked: mkN, readAt: mkN ? mkAt : '' };
     }
     if (action === 'monthStats') {
       var month = payload.month || monthStr();
@@ -1834,6 +1898,12 @@
     };
   }
 
+  /** v7.7：深層連結固定用「查一天」並帶紀錄日期（與後端 dayQuery_ 相同）。 */
+  function dayQuery(date) {
+    var d = String(date || '').trim();
+    return '&range=day' + (/^\d{4}-\d{2}-\d{2}$/.test(d) ? '&date=' + encodeURIComponent(d) : '');
+  }
+
   function managerVisitNotifyFlex(rec) {
     rec = rec || {};
     var note = clipNote(cleanNote(rec), 120);
@@ -1843,7 +1913,7 @@
       flexRow('看車車款', rec.carModel),
       flexRow('備註', note)
     ];
-    var uri = todayLiffUrl('scope=store&focus=visit&id=' + encodeURIComponent(rec.visitId || ''));
+    var uri = todayLiffUrl('scope=store&focus=visit&id=' + encodeURIComponent(rec.visitId || '') + dayQuery(rec.visitDate));
     return {
       type: 'flex',
       altText: clipText('業務提交客戶備註：' + (rec.staffName || '') + ' ' + (rec.customerName || '') + ' ' + note, 400),
@@ -1860,7 +1930,7 @@
       flexRow('車款', rec.carModel),
       flexRow('備註', note)
     ];
-    var uri = todayLiffUrl('mode=buy&scope=store&focus=buy&id=' + encodeURIComponent(rec.buyId || ''));
+    var uri = todayLiffUrl('mode=buy&scope=store&focus=buy&id=' + encodeURIComponent(rec.buyId || '') + dayQuery(rec.buyDate));
     return {
       type: 'flex',
       altText: clipText('業務提交收車備註：' + (rec.staffName || '') + ' ' + (rec.sellerName || '') + ' ' + note, 400),
@@ -1876,7 +1946,7 @@
       flexRow('日期', rec.date),
       flexRow('工作日誌', preview)
     ];
-    var uri = todayLiffUrl('scope=store&focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + '&date=' + encodeURIComponent(rec.date || ''));
+    var uri = todayLiffUrl('scope=store&focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + dayQuery(rec.date));
     return {
       type: 'flex',
       altText: clipText('業務提交每日工作日誌：' + (rec.staffName || '') + ' ' + preview, 400),
@@ -1890,17 +1960,17 @@
     var title = '主管已回覆你的工作日誌';
     var subjectLabel = '工作日誌';
     var subject = rec.date || '';
-    var query = 'focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + '&date=' + encodeURIComponent(rec.date || '');
+    var query = 'focus=note&staffId=' + encodeURIComponent(rec.staffId || '') + dayQuery(rec.date);
     if (kind === 'visit') {
       title = '主管已回覆你的看車備註';
       subjectLabel = '客戶／車款';
       subject = String((rec.customerName || '') + '　' + (rec.carModel || '')).trim();
-      query = 'focus=visit&id=' + encodeURIComponent(rec.visitId || '');
+      query = 'focus=visit&id=' + encodeURIComponent(rec.visitId || '') + dayQuery(rec.visitDate);
     } else if (kind === 'buy') {
       title = '主管已回覆你的收車備註';
       subjectLabel = '賣方／車款';
       subject = String((rec.sellerName || '') + '　' + (rec.carModel || '')).trim();
-      query = 'mode=buy&focus=buy&id=' + encodeURIComponent(rec.buyId || '');
+      query = 'mode=buy&focus=buy&id=' + encodeURIComponent(rec.buyId || '') + dayQuery(rec.buyDate);
     }
     var rows = [
       flexRow('回覆主管', managerName || rec.managerReplyBy),
@@ -1911,6 +1981,23 @@
       type: 'flex',
       altText: clipText(title + '：' + reply, 400),
       contents: flexNotifyBubble(title, rows, '查看詳情', todayLiffUrl(query), '#D7192A')
+    };
+  }
+
+  /** v7.7：主管留言卡（與後端 staffMessageFlex_ 相同；模擬模式只記錄、不送）。 */
+  function staffMessageFlex(rec, managerName) {
+    rec = rec || {};
+    var text = clipNote(String(rec.text || '').trim(), 160);
+    var rows = [
+      flexRow('留言主管', managerName || rec.byName),
+      flexRow('日期', rec.date),
+      flexRow('留言內容', text)
+    ];
+    var uri = todayLiffUrl('scope=self&focus=message&id=' + encodeURIComponent(rec.messageId || ''));
+    return {
+      type: 'flex',
+      altText: clipText('主管留言：' + text, 400),
+      contents: flexNotifyBubble('💬 主管留言', rows, '查看留言', uri, '#D7192A')
     };
   }
 

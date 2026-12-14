@@ -234,6 +234,13 @@
       var deepId = SD.qp('id') || '';
       var deepStaff = SD.qp('staffId') || '';
       var deepApplied = false;
+      var deepLocateTried = false; // v7.7：沒帶日期的舊通知卡，只去後端查一次那筆紀錄的日期
+      var myMsgs = null;           // v7.7：自己收到的主管留言（近 7 天）
+      var myMsgsRequested = false;
+      var mgrMsgs = null;          // v7.7：主管端 listStaffMessages 結果（近 30 天＋業務名單）
+      var mgrMsgsFor = null;       // 上面那份是對哪個篩選（業務編號或 ''）抓的
+      var mgrMsgsLoading = false;
+      var composeOpen = false, composeStaff = '', composeText = '', composeSending = false, composeErr = '', composeNotice = '';
       var weekData = null;
       var weekError = null;
       var rangeMode = 'day';
@@ -248,8 +255,13 @@
         scope = SD.qp('scope') === 'self' ? 'self' : 'store';
         if (scope === 'store') filterId = '';
       }
-      if (isMgr && scope === 'store' && (SD.qp('range') === 'week' || SD.qp('range') === 'month') && kind !== 'buy' && deepFocus !== 'buy') {
+      // v7.7：看車／收車的深層連結一律用「查一天」（舊的週／月模式不能蓋掉它）
+      if (isMgr && scope === 'store' && (SD.qp('range') === 'week' || SD.qp('range') === 'month') && kind !== 'buy' && deepFocus !== 'buy' && deepFocus !== 'visit') {
         rangeMode = SD.qp('range');
+      }
+      if (deepFocus === 'visit' || deepFocus === 'buy' || deepFocus === 'message') rangeMode = 'day';
+      if (deepFocus === 'message') { // 主管留言卡：開自己的今日總結，捲到那則留言
+        scope = 'self'; filterId = isMgr ? me.staffId : ''; kind = 'sell'; viewDate = ctx.today();
       }
       function isRange() { return rangeMode === 'week' || rangeMode === 'month'; }
       function rangeBounds() {
@@ -415,6 +427,165 @@
           ));
         }
         return el('div', { class: 'range-panel' }, kids);
+      }
+
+      /* ---------- v7.7：深層連結定位（舊卡沒帶日期時） ---------- */
+      function locateDeepRecord() {
+        if (deepLocateTried || (deepFocus !== 'visit' && deepFocus !== 'buy') || !deepId) return;
+        deepLocateTried = true;
+        ctx.api('locateRecord', { kind: deepFocus, id: deepId }).then(function (r) {
+          var d = r && r.date;
+          if (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d !== viewDate && d <= ctx.today()) {
+            rangeMode = 'day';
+            kind = deepFocus === 'buy' ? 'buy' : 'sell';
+            viewDate = d;
+            syncUrl();
+            refresh(); // 換到那一天；畫完後 afterRender 會捲到並標出那一筆
+          } else {
+            deepApplied = true;
+            ctx.toast('找不到這筆紀錄，可能已被刪除');
+          }
+        }, function (err) {
+          deepApplied = true;
+          ctx.toast(err && err.code === 'UNKNOWN_ACTION' ? '後端尚未更新，請手動選日期找這筆紀錄' : '找不到這筆紀錄');
+        });
+      }
+
+      /* ---------- v7.7：主管留言（業務端：看自己收到的） ---------- */
+      function msgWhen(m) {
+        return mdLabel(m.date) + (m.createdAt ? ' ' + SD.shortTime(m.createdAt) : '');
+      }
+      function loadMyMsgs() {
+        if (myMsgsRequested || scope !== 'self') return;
+        myMsgsRequested = true;
+        var payload = { days: 7 };
+        if (isMgr) payload.staffId = me.staffId;
+        ctx.api('listStaffMessages', payload).then(function (d) {
+          var list = (d && d.messages) || [];
+          list.forEach(function (m) { m.isNew = !m.readAt && m.staffId === me.staffId; });
+          myMsgs = list;
+          renderKeepFocus();
+          if (d && d.unreadCount > 0) { // 顯示後標已讀（「新」標籤這次仍保留）
+            ctx.api('markStaffMessagesRead', {}).catch(function () {});
+          }
+        }, function () { myMsgs = null; }); // 舊後端沒有這個 action：安靜略過
+      }
+      function myMsgSection() {
+        if (scope !== 'self' || !myMsgs || !myMsgs.length) return null;
+        if (viewDate !== ctx.today() && deepFocus !== 'message') return null;
+        return el('div', { class: 'msg-section' },
+          el('div', { class: 'section-title' }, el('span', { text: '主管留言' }), el('span', { class: 'count', text: myMsgs.length + ' 則' })),
+          myMsgs.map(function (m) {
+            return el('div', { class: 'card note-card msg-card' + (isHighlight('message', m) ? ' is-focus' : ''), id: 'focus-message-' + m.messageId, 'data-focus': 'message:' + m.messageId },
+              el('div', { class: 'note-head' },
+                el('div', {}, el('span', { class: 'note-who', text: (m.byName || '主管') + ' 留言' }), el('span', { class: 'note-time', text: msgWhen(m) })),
+                m.isNew ? el('span', { class: 'msg-new', text: '新' }) : null
+              ),
+              el('div', { class: 'note-text', text: m.text })
+            );
+          })
+        );
+      }
+
+      /* ---------- v7.7：主管留言（主管端：全店檢視留言給某位業務） ---------- */
+      function ensureMgrMsgs() {
+        if (!(isMgr && scope === 'store')) return;
+        if (!composeOpen && !filterId) return;
+        var key = filterId || '';
+        if (mgrMsgsLoading || mgrMsgsFor === key) return;
+        mgrMsgsLoading = true;
+        var payload = { days: 30 };
+        if (filterId) payload.staffId = filterId;
+        ctx.api('listStaffMessages', payload).then(function (d) {
+          mgrMsgs = d || { messages: [], staffList: [] };
+          mgrMsgsFor = key; mgrMsgsLoading = false;
+          renderKeepFocus();
+        }, function (err) {
+          mgrMsgs = { messages: [], staffList: null, error: err };
+          mgrMsgsFor = key; mgrMsgsLoading = false;
+          renderKeepFocus();
+        });
+      }
+      function msgStaffChoices() {
+        if (mgrMsgs && mgrMsgs.staffList) return mgrMsgs.staffList;
+        return staffOptions.map(function (o) { return { staffId: o.staffId, name: o.name, bound: true }; });
+      }
+      function staffNameById(id) {
+        var n = '';
+        msgStaffChoices().forEach(function (o) { if (o.staffId === id) n = o.name; });
+        staffOptions.forEach(function (o) { if (!n && o.staffId === id) n = o.name; });
+        return n || id;
+      }
+      function openCompose() {
+        composeOpen = true; composeErr = ''; composeNotice = '';
+        if (!composeStaff) composeStaff = filterId || '';
+        ensureMgrMsgs();
+        renderKeepFocus();
+        setTimeout(function () { var t = document.getElementById('msg-text'); if (t && t.focus) try { t.focus({ preventScroll: false }); } catch (e) {} }, 0);
+      }
+      function closeCompose() { composeOpen = false; composeErr = ''; renderKeepFocus(); }
+      async function sendMsg() {
+        var sid = composeStaff || filterId;
+        var text = (composeText || '').trim();
+        if (!sid) { composeErr = '請選擇要留言的業務'; renderKeepFocus(); return; }
+        if (!text) { composeErr = '請填寫留言內容'; renderKeepFocus(); return; }
+        composeSending = true; composeErr = ''; renderKeepFocus();
+        try {
+          var res = await ctx.api('sendStaffMessage', { staffId: sid, text: text });
+          var who = (res && res.message && res.message.staffName) || staffNameById(sid);
+          composeNotice = res && res.pushed ? '✅ 已留言給 ' + who + '，LINE 已通知他' : '✅ 已存檔給 ' + who + '。對方尚未綁定 LINE，已存檔，他打開系統時會看到';
+          ctx.toast(res && res.pushed ? '已送出，LINE 已通知' : '對方尚未綁定 LINE，已存檔，他打開系統時會看到');
+          composeText = ''; composeOpen = false;
+          if (res && res.message && mgrMsgs && (mgrMsgsFor === '' || mgrMsgsFor === sid)) {
+            mgrMsgs.messages = [res.message].concat(mgrMsgs.messages || []);
+          }
+        } catch (err) {
+          composeErr = err && err.code === 'UNKNOWN_ACTION' ? '後端尚未更新（請先部署 v7.7）' : ((err && err.message) || '送出失敗，請稍後再試');
+        } finally {
+          composeSending = false;
+          renderKeepFocus();
+        }
+      }
+      function mgrMsgPanel() {
+        if (!(isMgr && scope === 'store')) return null;
+        var kids = [];
+        var choices = msgStaffChoices();
+        var target = composeStaff || filterId;
+        var targetName = filterId ? staffNameById(filterId) : '';
+        if (composeNotice) kids.push(el('p', { class: 'msg-notice', text: composeNotice }));
+        if (!composeOpen) {
+          kids.push(el('button', { class: 'btn btn-ghost btn-block msg-open', type: 'button', text: filterId ? '💬 留言給 ' + targetName : '💬 留言給業務（不用等他回報）', onclick: openCompose }));
+        } else {
+          var sel = el('select', { class: 'select', id: 'msg-staff', 'aria-label': '留言對象', onchange: function (e) { composeStaff = e.target.value; renderKeepFocus(); } });
+          sel.appendChild(el('option', { value: '', text: '請選擇業務' }));
+          choices.forEach(function (o) { sel.appendChild(el('option', { value: o.staffId, text: o.name + '（' + o.staffId + '）' + (o.bound === false ? '　未綁定 LINE' : '') })); });
+          sel.value = target || '';
+          var unbound = false;
+          choices.forEach(function (o) { if (o.staffId === target && o.bound === false) unbound = true; });
+          kids.push(el('div', { class: 'card msg-compose' },
+            el('div', { class: 'field' }, el('label', { class: 'label', text: '留言給' }), sel),
+            el('textarea', { class: 'textarea', id: 'msg-text', maxlength: '2000', placeholder: '想對這位業務說的話…（LINE 會通知他）', oninput: function (e) { composeText = e.target.value; } }, composeText || ''),
+            unbound ? el('p', { class: 'check-hint', text: '對方尚未綁定 LINE：留言會存檔，他打開系統時會看到。' }) : null,
+            composeErr ? el('div', { class: 'banner', style: { marginTop: '10px' }, text: composeErr }) : null,
+            el('div', { class: 'reply-actions' },
+              el('button', { class: 'btn btn-primary', type: 'button', id: 'msg-send', disabled: composeSending, text: composeSending ? '送出中…' : '送出留言', onclick: sendMsg }),
+              el('button', { class: 'btn btn-ghost', type: 'button', disabled: composeSending, text: '取消', onclick: closeCompose })
+            )
+          ));
+        }
+        if (filterId && mgrMsgs && mgrMsgsFor === filterId && (mgrMsgs.messages || []).length) {
+          kids.push(el('div', { class: 'section-title' }, el('span', { text: '已留給 ' + targetName + '（近 30 天）' }), el('span', { class: 'count', text: mgrMsgs.messages.length + ' 則' })));
+          mgrMsgs.messages.forEach(function (m) {
+            kids.push(el('div', { class: 'card note-card msg-card msg-sent' },
+              el('div', { class: 'note-head' },
+                el('div', {}, el('span', { class: 'note-who', text: m.byName || '主管' }), el('span', { class: 'note-time', text: msgWhen(m) })),
+                el('span', { class: 'msg-read' + (m.readAt ? ' is-read' : ''), text: m.readAt ? '已讀' : '未讀' })
+              ),
+              el('div', { class: 'note-text', text: m.text })
+            ));
+          });
+        }
+        return el('div', { class: 'jr-msg' }, kids);
       }
 
       function replyHandlers() {
@@ -596,6 +767,7 @@
             function isHighlight(kindName, rec) {
         if (kindName === 'visit') return deepFocus === 'visit' && rec.visitId === deepId;
         if (kindName === 'buy') return deepFocus === 'buy' && rec.buyId === deepId;
+        if (kindName === 'message') return deepFocus === 'message' && (!deepId || rec.messageId === deepId);
         if (kindName === 'note') {
           if (deepFocus !== 'note' || rec.staffId !== (deepStaff || rec.staffId)) return false;
           if (deepId) return String(rec.createdAt || '') === String(deepId);
@@ -619,6 +791,8 @@
         } else {
           var c = countsOf(buyData);
           if (loading) kids.push(SD.loadingNote('更新中…'));
+          var myMsgNodeB = myMsgSection();
+          if (myMsgNodeB) kids.push(myMsgNodeB);
           kids = kids.concat(statsKids('buy', buyData, c));
           var fu = (buyData.followUps || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
           var recs = (buyData.records || []).filter(function (b) { return cardPassesFilter(filterMode, b, 'buy'); });
@@ -816,7 +990,7 @@
           ));
         }
         kids.push(compactDateNav());
-        if (storeTools) kids.push(filterBar());
+        if (storeTools) { kids.push(filterBar()); kids.push(mgrMsgPanel()); }
         return kids;
       }
       function compactStats(kindName, data, cnt) {
@@ -857,6 +1031,7 @@
             });
             sel.value = filterId;
             headExtra.push(el('div', { class: 'field' }, el('label', { class: 'label', text: '篩選業務' }), sel));
+            headExtra.push(mgrMsgPanel());
             var nav = dateNav();
             if (nav) headExtra.push(nav);
           }
@@ -892,6 +1067,8 @@
         var cnt = countsOf(summary);
         var rh = replyHandlers();
         var kids = headExtra.concat(loading ? [SD.loadingNote('更新中…')] : []);
+        var myMsgNode = myMsgSection();
+        if (myMsgNode) kids.push(myMsgNode);
         var bar = inboxBar();
         if (bar) kids.push(bar);
         kids = kids.concat(statsKids('visit', summary, cnt));
@@ -967,17 +1144,18 @@
         var sel = '';
         if (deepFocus === 'visit' && deepId) sel = '#focus-visit-' + CSS.escape(deepId);
         else if (deepFocus === 'buy' && deepId) sel = '#focus-buy-' + CSS.escape(deepId);
+        else if (deepFocus === 'message') sel = deepId ? '#focus-message-' + CSS.escape(deepId) : '.msg-card';
         else if (deepFocus === 'note') {
           var nk = String(deepStaff || '') + (deepId ? '-' + String(deepId).replace(/[\s:]/g, '') : '');
           sel = nk ? '#focus-note-' + CSS.escape(nk) : '';
         }
         if (!sel) { deepApplied = true; return; }
         var node = document.querySelector(sel);
-        if (!node) return;
+        if (!node) { locateDeepRecord(); return; }
         deepApplied = true;
         node.classList.add('is-focus');
         try { node.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { node.scrollIntoView(); }
-        if (isMgr && !replyOpen) {
+        if (isMgr && !replyOpen && deepFocus !== 'message') {
           if (deepFocus === 'visit') replyOpen = { kind: 'visit', id: deepId };
           else if (deepFocus === 'buy') replyOpen = { kind: 'buy', id: deepId };
           else if (deepFocus === 'note') replyOpen = { kind: 'note', id: deepStaff, date: viewDate };
@@ -989,7 +1167,7 @@
 
       function renderKeepFocus() {
         var ae = document.activeElement;
-        var fid = ae && (ae.id === 'daily-note' || (ae.id && ae.id.indexOf('reply-') === 0)) ? ae.id : '';
+        var fid = ae && (ae.id === 'daily-note' || ae.id === 'msg-text' || (ae.id && ae.id.indexOf('reply-') === 0)) ? ae.id : '';
         var a = null, b = null, val = '';
         try { if (fid) { a = ae.selectionStart; b = ae.selectionEnd; val = ae.value; } } catch (e) {}
         render();
@@ -1008,6 +1186,8 @@
       // 先顯示上次的資料（或骨架），背景同時拿最新的再更新畫面
       async function refresh() {
         var my = ++seq;
+        loadMyMsgs();
+        ensureMgrMsgs();
         var name = cacheName();
         var cached = ctx.cacheGet(name);
         var forKind = kind;
